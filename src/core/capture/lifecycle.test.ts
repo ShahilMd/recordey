@@ -311,3 +311,138 @@ test('starting capture after dispose is allowed', async () => {
   await manager.startCapture();
   assert.equal(manager.getState(), 'capturing');
 });
+
+test('a stale screen permission failure is reported as cancellation', async () => {
+  const first = deferred<MediaStream>();
+  const second = deferred<MediaStream>();
+  const secondTrack = new FakeTrack();
+  const secondStream = new FakeStream([secondTrack]);
+  let call = 0;
+
+  installMediaDevices({
+    getDisplayMedia: () => (++call === 1 ? first.promise : second.promise),
+  });
+
+  const manager = new ScreenCaptureManager();
+  const pendingA = manager.startCapture();
+  manager.stopCapture();
+  const pendingB = manager.startCapture();
+
+  second.resolve(asStream(secondStream));
+  await pendingB;
+
+  first.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  await assert.rejects(pendingA, isAbortError);
+
+  assert.equal(manager.getState(), 'capturing');
+  assert.equal(manager.getStream(), asStream(secondStream));
+});
+
+test('a stale camera permission failure is reported as cancellation', async () => {
+  const first = deferred<MediaStream>();
+  const second = deferred<MediaStream>();
+  const secondTrack = new FakeTrack();
+  const secondStream = new FakeStream([secondTrack]);
+  let call = 0;
+
+  installMediaDevices({
+    getUserMedia: () => (++call === 1 ? first.promise : second.promise),
+  });
+
+  const manager = new CameraCaptureManager();
+  const pendingA = manager.startCapture();
+  manager.stopCapture();
+  const pendingB = manager.startCapture();
+
+  second.resolve(asStream(secondStream));
+  await pendingB;
+
+  first.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  await assert.rejects(pendingA, isAbortError);
+
+  assert.equal(manager.getState(), 'capturing');
+  assert.equal(manager.getStream(), asStream(secondStream));
+});
+
+test('an ended screen stream is rejected', async () => {
+  const ended = new FakeTrack();
+  ended.readyState = 'ended';
+
+  installMediaDevices({
+    getDisplayMedia: async () => asStream(new FakeStream([ended])),
+  });
+
+  const manager = new ScreenCaptureManager();
+  await assert.rejects(manager.startCapture(), /live video track/);
+  assert.equal(manager.getState(), 'idle');
+  assert.equal(manager.getStream(), null);
+  assert.equal(ended.stopCalls, 1);
+});
+
+test('an ended camera stream is rejected', async () => {
+  const ended = new FakeTrack();
+  ended.readyState = 'ended';
+
+  installMediaDevices({
+    getUserMedia: async () => asStream(new FakeStream([ended])),
+  });
+
+  const manager = new CameraCaptureManager();
+  await assert.rejects(manager.startCapture(), /live video track/);
+  assert.equal(manager.getState(), 'idle');
+  assert.equal(manager.getHealth(), 'idle');
+  assert.equal(manager.getStream(), null);
+  assert.equal(ended.stopCalls, 1);
+});
+
+test('a stream without video tracks is rejected', async () => {
+  installMediaDevices({
+    getDisplayMedia: async () => asStream(new FakeStream([])),
+    getUserMedia: async () => asStream(new FakeStream([])),
+  });
+
+  const screenManager = new ScreenCaptureManager();
+  const cameraManager = new CameraCaptureManager();
+
+  await assert.rejects(screenManager.startCapture(), /live video track/);
+  await assert.rejects(cameraManager.startCapture(), /live video track/);
+
+  assert.equal(screenManager.getState(), 'idle');
+  assert.equal(cameraManager.getState(), 'idle');
+});
+
+test('a current screen permission failure is surfaced as a real error', async () => {
+  installMediaDevices({
+    getDisplayMedia: async () => {
+      throw new DOMException('Permission denied', 'NotAllowedError');
+    },
+  });
+
+  const manager = new ScreenCaptureManager();
+
+  await assert.rejects(
+    manager.startCapture(),
+    (error: unknown) =>
+      error instanceof DOMException && error.name === 'NotAllowedError',
+  );
+
+  assert.equal(manager.getState(), 'idle');
+});
+
+test('a current camera permission failure is surfaced as a real error', async () => {
+  installMediaDevices({
+    getUserMedia: async () => {
+      throw new DOMException('Permission denied', 'NotAllowedError');
+    },
+  });
+
+  const manager = new CameraCaptureManager();
+
+  await assert.rejects(
+    manager.startCapture(),
+    (error: unknown) =>
+      error instanceof DOMException && error.name === 'NotAllowedError',
+  );
+
+  assert.equal(manager.getState(), 'idle');
+});

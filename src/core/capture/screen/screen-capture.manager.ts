@@ -52,11 +52,14 @@ export class ScreenCaptureManager {
         audio: false,
       });
     } catch (error) {
-      if (requestId === this.requestId) {
-        this.state = 'idle';
-        this.commit();
+      // Invalidated request: report cancellation, never the stale browser error.
+      if (requestId !== this.requestId) {
+        throw new DOMException('Screen capture request was cancelled.', 'AbortError');
       }
 
+      // Current request: this is a real failure for the active session.
+      this.state = 'idle';
+      this.commit();
       throw error;
     }
 
@@ -67,12 +70,25 @@ export class ScreenCaptureManager {
       throw new DOMException('Screen capture request was cancelled.', 'AbortError');
     }
 
+    if (!this.hasLiveVideoTrack(captureStream)) {
+      captureStream.getTracks().forEach((track) => track.stop());
+      this.state = 'idle';
+      this.commit();
+
+      throw new Error('Screen capture did not provide a live video track.');
+    }
+
     this.stream = captureStream;
     this.state = 'capturing';
     this.attachStream(captureStream);
     this.commit();
 
     return captureStream;
+  }
+
+  private hasLiveVideoTrack(stream: MediaStream): boolean {
+    const videoTracks = stream.getVideoTracks();
+    return videoTracks.length > 0 && videoTracks.some((t) => t.readyState === 'live');
   }
 
   handleTrackEnd(track: MediaStreamTrack): boolean {
@@ -94,10 +110,6 @@ export class ScreenCaptureManager {
     this.commit();
 
     return true;
-  }
-
-  handleCaptureEnd(track: MediaStreamTrack): boolean {
-    return this.handleTrackEnd(track);
   }
 
   stopCapture(): void {

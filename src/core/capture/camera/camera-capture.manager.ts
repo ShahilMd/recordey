@@ -65,11 +65,14 @@ export class CameraCaptureManager {
         audio: false,
       });
     } catch (error) {
-      if (requestId === this.requestId) {
-        this.cameraState = 'idle';
-        this.commit();
+      // Invalidated request: report cancellation, never the stale browser error.
+      if (requestId !== this.requestId) {
+        throw new DOMException('Camera capture request was cancelled.', 'AbortError');
       }
 
+      // Current request: this is a real failure for the active session.
+      this.cameraState = 'idle';
+      this.commit();
       throw error;
     }
 
@@ -80,6 +83,14 @@ export class CameraCaptureManager {
       throw new DOMException('Camera capture request was cancelled.', 'AbortError');
     }
 
+    if (!this.hasLiveVideoTrack(captureStream)) {
+      captureStream.getTracks().forEach((track) => track.stop());
+      this.cameraState = 'idle';
+      this.commit();
+
+      throw new Error('Camera capture did not provide a live video track.');
+    }
+
     this.cameraStream = captureStream;
     this.cameraState = 'capturing';
     this.cameraHealth = this.deriveHealth(captureStream);
@@ -87,6 +98,11 @@ export class CameraCaptureManager {
     this.commit();
 
     return captureStream;
+  }
+
+  private hasLiveVideoTrack(stream: MediaStream): boolean {
+    const videoTracks = stream.getVideoTracks();
+    return videoTracks.length > 0 && videoTracks.some((t) => t.readyState === 'live');
   }
 
   handleTrackEnded(track: MediaStreamTrack): boolean {
