@@ -1,244 +1,178 @@
-import { useEffect, useRef, useState } from 'react'
-import './App.css'
-import { ScreenCaptureManager } from './core/capture/screen/screen-capture.manager'
-import type { CameraHealth, CaptureState } from './core/capture/capture.types'
+import { useEffect, useSyncExternalStore, useState } from 'react';
+import './App.css';
+import { CameraPreview } from './components/camera-preview';
 import { ScreenPreview } from './components/screen-preview';
 import { CameraCaptureManager } from './core/capture/camera/camera-capture.manager';
-import { CameraPreview } from './components/camera-preview';
+import { ScreenCaptureManager } from './core/capture/screen/screen-capture.manager';
 
+const isCancellation = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === 'AbortError';
 
 function App() {
-  
-  // Creating state variable to store state locally 
-  const [captureState, setCaptureState] = useState<CaptureState>("idle");
+  const [screenManager] = useState(() => new ScreenCaptureManager());
+  const [cameraManager] = useState(() => new CameraCaptureManager());
 
-   const [cameraState, setCameraState] = useState<CaptureState>("idle");
+  const screen = useSyncExternalStore(screenManager.subscribe, screenManager.getSnapshot);
+  const camera = useSyncExternalStore(cameraManager.subscribe, cameraManager.getSnapshot);
 
-  // Creating a strem state where we add the captured stream
-  const [stream, setStream] = useState<MediaStream | null>(null)
-
-  const [error, setError] = useState<string | null>(null)
-
-  const [cameraError, setCameraError] = useState<string | null>(null)
-  // create a cpature refrance using useRef with lazy initilization so that it will not re render on every reloads , only run on first render 
-  const [cameraHealth, setCameraHealth] = useState<CameraHealth>("idle")
-  const [cameraPermission, setCameraPermission] = useState<PermissionState | "checking" | "unsupported">("checking")
-
-  const managerRef = useRef<ScreenCaptureManager | null>(null);
-  const cameraManagerRef = useRef<CameraCaptureManager | null>(null)
-
-  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
-
-// checking if it is null then only add screenCapture in the current  
-  if (managerRef.current == null) {
-    managerRef.current = new ScreenCaptureManager()
-  }
-
-  if (cameraManagerRef.current == null){
-    cameraManagerRef.current = new CameraCaptureManager()
-  }
+  const [screenError, setScreenError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraPermission, setCameraPermission] = useState<
+    PermissionState | 'checking' | 'unsupported'
+  >('checking');
 
   const handleStartCapture = async () => {
-    // creating function level current instence
-    const manager = managerRef.current
-
-    if(!manager) return
-
-    setError(null)
+    setScreenError(null);
 
     try {
-      // call capture method 
-      const capturePromise = manager.startCapture()
-      //  after calling capture method getState will also update behind the scne so we use that to update state 
-      setCaptureState(manager.getState())
-
-      const stream = await capturePromise
-      setStream(stream)
-      
+      await screenManager.startCapture();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Failed to start screen capture")
-    }finally{
-      setCaptureState(manager.getState())
+      if (isCancellation(error)) return;
+
+      setScreenError(
+        error instanceof Error ? error.message : 'Failed to start screen capture.',
+      );
     }
+  };
 
-  }
-
-
-  const handleStopCapture = async () => {
-    setError(null)
-
-    const manager = managerRef.current
-    if (!manager) return
-
-
-    try {
-      manager.stopCapture()  
-      setStream(null)
-    } catch (error) {
-
-      setError(
-            error instanceof Error
-                ? error.message
-                : 'Failed to stop screen capture.'
-        )
-
-    } finally{
-      setCaptureState(manager.getState())
-    }
-  }
+  const handleStopCapture = () => {
+    setScreenError(null);
+    screenManager.stopCapture();
+  };
 
   const handleStartCamera = async () => {
-    const manager = cameraManagerRef.current
-
-    if(!manager) return
-
-    setCameraError(null)
-    setCameraHealth("idle")
+    setCameraError(null);
 
     try {
-      const capturePromise = manager.startCapture()
-      setCameraState(manager.getState())
-      const stream = await capturePromise
-      setCameraStream(stream)
+      await cameraManager.startCapture();
     } catch (error) {
-      setCameraError(error instanceof Error ? error.message : "Failed to start camera capture")
-      setCameraHealth("idle")
-    }finally{
-      setCameraState(manager.getState())
+      if (isCancellation(error)) return;
+
+      setCameraError(
+        error instanceof Error ? error.message : 'Failed to start camera capture.',
+      );
     }
-  }
+  };
 
   const handleStopCamera = () => {
-    const manager = cameraManagerRef.current
-    if (!manager) return
+    setCameraError(null);
+    cameraManager.stopCapture();
+  };
 
-    setCameraError(null)
-
-    try {
-      manager.stopCapture()
-      setCameraStream(null)
-      setCameraHealth("idle")
-    } catch (error) {
-      setCameraError(error instanceof Error ? error.message : "Failed to stop camera capture")
-    } finally {
-      setCameraState(manager.getState())
-    }
-  }
-
-  
-
-
+  // The managers own the media lifecycle; unmounting releases every track,
+  // invalidates pending permission requests and removes track listeners.
   useEffect(() => {
-    const manager = cameraManagerRef.current
-    if (!manager || !cameraStream) return
-
-    const tracks = cameraStream.getVideoTracks()
-    if (tracks.length === 0) return
-
-    const updateHealth = () => {
-      if (tracks.every(track => track.readyState === "ended")) {
-        if (!manager.handleTrackEnded(tracks[0])) return
-        setCameraState(manager.getState())
-        setCameraStream(null)
-        setCameraHealth("ended")
-        return
-      }
-
-      setCameraHealth(tracks.every(track => track.muted) ? "muted" : "live")
-    }
-
-    const handleEnded = () => updateHealth()
-    const handleMute = () => updateHealth()
-    const handleUnmute = () => updateHealth()
-
-    tracks.forEach(track => {
-      track.addEventListener("ended", handleEnded)
-      track.addEventListener("mute", handleMute)
-      track.addEventListener("unmute", handleUnmute)
-    })
-
-    updateHealth()
-
     return () => {
-      tracks.forEach(track => {
-        track.removeEventListener("ended", handleEnded)
-        track.removeEventListener("mute", handleMute)
-        track.removeEventListener("unmute", handleUnmute)
-      })
-    }
-  }, [cameraStream])
+      screenManager.dispose();
+      cameraManager.dispose();
+    };
+  }, [screenManager, cameraManager]);
 
   useEffect(() => {
-    let active = true
-    let permissionStatus: PermissionStatus | undefined
+    let active = true;
+    let permissionStatus: PermissionStatus | undefined;
+
+    const handlePermissionChange = () => {
+      if (permissionStatus) setCameraPermission(permissionStatus.state);
+    };
 
     const watchCameraPermission = async () => {
-      if (typeof navigator === "undefined" || !navigator.permissions?.query) {
-        setCameraPermission("unsupported")
-        return
+      if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+        setCameraPermission('unsupported');
+        return;
       }
 
       try {
-        permissionStatus = await navigator.permissions.query({ name: "camera" })
-        if (!active) return
+        permissionStatus = await navigator.permissions.query({ name: 'camera' });
+        if (!active) return;
 
-        setCameraPermission(permissionStatus.state)
-        permissionStatus.addEventListener("change", handlePermissionChange)
+        setCameraPermission(permissionStatus.state);
+        permissionStatus.addEventListener('change', handlePermissionChange);
       } catch {
-        if (active) setCameraPermission("unsupported")
+        if (active) setCameraPermission('unsupported');
       }
-    }
+    };
 
-    const handlePermissionChange = () => {
-      if (permissionStatus) setCameraPermission(permissionStatus.state)
-    }
-
-    void watchCameraPermission()
+    void watchCameraPermission();
 
     return () => {
-      active = false
-      permissionStatus?.removeEventListener("change", handlePermissionChange)
-    }
-  }, [])
+      active = false;
+      permissionStatus?.removeEventListener('change', handlePermissionChange);
+    };
+  }, []);
 
+  const previewLayout = screen.stream && camera.stream ? 'split' : 'single';
 
   return (
     <main className="capture-test">
       <h1>Screen Recorder</h1>
       <p>Screen Capture Manager test</p>
 
-      <p role="status">Capture status: <strong>{captureState}</strong></p>
-      <p role="status">Camera status: <strong>{cameraState}</strong></p>
-      <p role="status">Camera health: <strong>{cameraHealth}</strong></p>
-      <p role="status">Camera permission: <strong>{cameraPermission}</strong></p>
+      <p role="status">
+        Capture status: <strong>{screen.state}</strong>
+      </p>
+      <p role="status">
+        Camera status: <strong>{camera.state}</strong>
+      </p>
+      <p role="status">
+        Camera health: <strong>{camera.health}</strong>
+      </p>
+      <p role="status">
+        Camera permission: <strong>{cameraPermission}</strong>
+      </p>
 
       <div className="capture-actions">
-        <button type="button" onClick={handleStartCapture} disabled={captureState !== 'idle'}>
-          {captureState === 'requesting' ? 'Waiting for permission…' : 'Share Screen'}
+        <button
+          type="button"
+          onClick={handleStartCapture}
+          disabled={screen.state !== 'idle'}
+        >
+          {screen.state === 'requesting' ? 'Waiting for permission…' : 'Share Screen'}
         </button>
-        
-      
-        <button type="button" onClick={handleStopCapture} disabled={captureState !== 'capturing'}>
-          Stop Capture
+
+        <button
+          type="button"
+          onClick={handleStopCapture}
+          disabled={screen.state === 'idle'}
+        >
+          {screen.state === 'requesting' ? 'Cancel' : 'Stop Capture'}
         </button>
-        <button type="button" onClick={handleStartCamera} disabled={cameraState !== 'idle'}>
-          {cameraState === 'requesting' ? 'Waiting for camera permission…' : 'Enable Camera'}
+
+        <button
+          type="button"
+          onClick={handleStartCamera}
+          disabled={camera.state !== 'idle' || cameraPermission == "denied"}
+        >
+          {camera.state === 'requesting' ? 'Waiting for camera permission…' : 'Enable Camera'}
         </button>
-        <button type="button" onClick={handleStopCamera} disabled={cameraState !== 'capturing'}>
-          Stop Camera
+
+        <button
+          type="button"
+          onClick={handleStopCamera}
+          disabled={camera.state === 'idle'}
+        >
+          {camera.state === 'requesting' ? 'Cancel' : 'Stop Camera'}
         </button>
       </div>
 
-      {error && <p role="alert" className="capture-error">{error}</p>}
-      <div className='preview'>
+      {screenError && (
+        <p role="alert" className="capture-error">
+          {screenError}
+        </p>
+      )}
 
-        {stream && <ScreenPreview stream={stream} />}
-        {cameraStream && <CameraPreview cameraStream={cameraStream}/>}
+      <div className="preview" data-layout={previewLayout}>
+        {screen.stream && <ScreenPreview stream={screen.stream} />}
+        {camera.stream && <CameraPreview cameraStream={camera.stream} />}
       </div>
 
-      {cameraError && <p role='alert' className="capture-error">{cameraError}</p>}
+      {cameraError && (
+        <p role="alert" className="capture-error">
+          {cameraError}
+        </p>
+      )}
     </main>
-  )
+  );
 }
 
-export default App
+export default App;

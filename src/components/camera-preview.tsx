@@ -1,30 +1,34 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef } from 'react';
 
-
-interface cameraPreviewProps {
-    cameraStream : MediaStream | null
+interface CameraPreviewProps {
+  cameraStream: MediaStream | null;
 }
 
-export function CameraPreview({ cameraStream } : cameraPreviewProps){
+export function CameraPreview({ cameraStream }: CameraPreviewProps) {
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
 
-    const cameraStremRef = useRef<HTMLVideoElement | null>(null)
+  useEffect(() => {
+    const video = cameraVideoRef.current;
 
-    useEffect(() => {
+    if (video) {
+      video.srcObject = cameraStream;
+    }
 
-        const cameraVideo = cameraStremRef.current
+    return () => {
+      if (video) video.srcObject = null;
+    };
+  }, [cameraStream]);
 
-        if(cameraVideo && cameraStream){
-            cameraVideo.srcObject = cameraStream
-        }
-
-        return (() => {
-            if(cameraVideo) cameraVideo.srcObject = null
-        })
-    }, [cameraStream])
-
-    return(
-        <div>
-            <video ref={cameraStremRef} autoPlay muted playsInline className="cameraPreview" aria-label="Camera preview"/>
-        </div>
-    )
+  return (
+    <div>
+      <video
+        ref={cameraVideoRef}
+        autoPlay
+        muted
+        playsInline
+        className="cameraPreview"
+        aria-label="Camera preview"
+      />
+    </div>
+  );
 }
