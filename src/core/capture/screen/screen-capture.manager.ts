@@ -27,7 +27,7 @@ export class ScreenCaptureManager {
     return this.stream;
   }
 
-  async startCapture(): Promise<MediaStream> {
+  async startCapture( ): Promise<MediaStream> {
     if (
       typeof navigator === 'undefined' ||
       typeof navigator.mediaDevices?.getDisplayMedia !== 'function'
