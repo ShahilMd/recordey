@@ -12,7 +12,7 @@ const DOM_ERROR_CASES = [
   ['NotFoundError', 'no-device'],
   ['NotReadableError', 'device-busy'],
   ['OverconstrainedError', 'overconstrained'],
-  ['AbortError', 'cancelled'],
+  ['AbortError', 'aborted'],
   ['SecurityError', 'permission-denied'],
 ] as const;
 
@@ -64,7 +64,18 @@ test('errors expose a user-facing message per code', () => {
 
 test('only the cancelled code counts as a cancellation', () => {
   assert.equal(isCancellation(new CaptureError('cancelled')), true);
+  assert.equal(isCancellation(new CaptureError('aborted')), false);
   assert.equal(isCancellation(new CaptureError('permission-denied')), false);
   assert.equal(isCancellation(new DOMException('cancelled', 'AbortError')), false);
   assert.equal(isCancellation('cancelled'), false);
+});
+
+test('a browser AbortError is normalized, then still surfaced as a failure', () => {
+  // Regression: mapping AbortError to 'cancelled' made App drop a real error.
+  const browserError = new DOMException('The operation was aborted.', 'AbortError');
+  const normalized = toCaptureError(browserError);
+
+  assert.equal(normalized.code, 'aborted');
+  assert.equal(isCancellation(normalized), false);
+  assert.match(getCaptureErrorMessage(normalized), /aborted/i);
 });

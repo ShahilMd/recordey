@@ -79,6 +79,9 @@ export class CameraDeviceManager {
       if (refreshId === this.refreshId) {
         this.supported = false;
         this.devices = [];
+        // The inventory is gone, so the old selection cannot be trusted.
+        // Otherwise the next capture would send it as an `exact` constraint.
+        this.selectedDeviceId = null;
         this.commit();
       }
       return;

@@ -126,7 +126,7 @@ export function CaptureSettings({
             disabled={devices.length === 0}
             onChange={(event) => onSelectDevice(event.target.value || null)}
           >
-            <option value="">Default camera</option>
+            <option value="">Browser default</option>
             {devices.map((device) => (
               <option key={device.deviceId} value={device.deviceId}>
                 {device.label}

@@ -520,3 +520,23 @@ test('capture reports an unsupported environment as a structured error', async (
     (error: unknown) => error instanceof CaptureError && error.code === 'unsupported',
   );
 });
+
+test('a current browser AbortError is surfaced, not swallowed as a cancellation', async () => {
+  installMediaDevices({
+    getDisplayMedia: async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    },
+  });
+
+  const manager = new ScreenCaptureManager();
+
+  await assert.rejects(
+    manager.startCapture(),
+    (error: unknown) =>
+      error instanceof CaptureError &&
+      error.code === 'aborted' &&
+      !isCancellation(error),
+  );
+
+  assert.equal(manager.getState(), 'idle');
+});

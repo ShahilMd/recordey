@@ -159,3 +159,31 @@ test('select stays bound when passed as a React callback', async () => {
 
   assert.equal(manager.getSnapshot().selectedDeviceId, 'cam-1');
 });
+
+test('a failed refresh clears the selection so the picker returns to the browser default', async () => {
+  let shouldFail = false;
+
+  installMediaDevices({
+    enumerateDevices: async () => {
+      if (shouldFail) {
+        throw new DOMException('denied', 'NotAllowedError');
+      }
+
+      return [fakeMediaDevice('cam-1', 'Back')];
+    },
+  });
+
+  const manager = new CameraDeviceManager();
+  await manager.refresh();
+  manager.select('cam-1');
+
+  assert.equal(manager.getSnapshot().selectedDeviceId, 'cam-1');
+
+  shouldFail = true;
+  await manager.refresh();
+
+  const snapshot = manager.getSnapshot();
+  assert.equal(snapshot.supported, false);
+  assert.deepEqual(snapshot.devices, []);
+  assert.equal(snapshot.selectedDeviceId, null, 'no stale exact deviceId survives');
+});

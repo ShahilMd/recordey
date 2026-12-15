@@ -1,6 +1,8 @@
 export type CaptureErrorCode =
   | 'unsupported'
+  /** Only for requests a manager explicitly invalidated (stop/dispose). */
   | 'cancelled'
+  | 'aborted'
   | 'permission-denied'
   | 'no-device'
   | 'device-busy'
@@ -12,6 +14,7 @@ export type CaptureErrorCode =
 const DEFAULT_MESSAGES: Record<CaptureErrorCode, string> = {
   unsupported: 'Capture is not supported in this browser or context.',
   cancelled: 'Capture request was cancelled.',
+  aborted: 'The browser aborted the capture request before it completed.',
   'permission-denied':
     'Permission was denied. Allow capture in your browser settings and try again.',
   'no-device': 'No capture device was found.',
@@ -27,7 +30,9 @@ const DOM_ERROR_CODES: Record<string, CaptureErrorCode> = {
   NotFoundError: 'no-device',
   NotReadableError: 'device-busy',
   OverconstrainedError: 'overconstrained',
-  AbortError: 'cancelled',
+  // A browser AbortError is a real failure (interrupted picker, device pulled).
+  // It must not become 'cancelled', or the UI would silently ignore it.
+  AbortError: 'aborted',
   SecurityError: 'permission-denied',
   TypeError: 'unsupported',
 };
@@ -72,5 +77,8 @@ export function getCaptureErrorMessage(error: unknown): string {
 }
 
 export function isCancellation(error: unknown): boolean {
+  // Deliberately narrow: managers throw this code themselves when a request
+  // is invalidated. A browser AbortError is normalized to 'aborted' and must
+  // stay visible to the user.
   return error instanceof CaptureError && error.code === 'cancelled';
 }
