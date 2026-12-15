@@ -1,7 +1,8 @@
-import { useEffect, useSyncExternalStore, useState } from 'react';
+import { useEffect, useRef, useSyncExternalStore, useState } from 'react';
 import './App.css';
 import { CaptureSettings } from './components/capture-settings';
 import { CameraPreview } from './components/camera-preview';
+import { RecordingPlayback } from './components/recording-playback';
 import { ScreenPreview } from './components/screen-preview';
 import { CameraCaptureManager } from './core/capture/camera/camera-capture.manager';
 import { getCaptureErrorMessage, isCancellation } from './core/capture/capture.errors';
@@ -13,6 +14,9 @@ import type {
 } from './core/capture/capture.types';
 import { CameraDeviceManager } from './core/capture/devices/camera-device.manager';
 import { ScreenCaptureManager } from './core/capture/screen/screen-capture.manager';
+import { RecordingEngine } from './core/recording/recording.engine';
+import { getRecordingErrorMessage } from './core/recording/recording.errors';
+import { prepareRecordingInput } from './core/recording/recording.input';
 
 const formatConfig = (config: ScreenCaptureConfig | null): string =>
   config
@@ -38,16 +42,25 @@ function App() {
   const [screenManager] = useState(() => new ScreenCaptureManager());
   const [cameraManager] = useState(() => new CameraCaptureManager());
   const [deviceManager] = useState(() => new CameraDeviceManager());
+  const [recordingEngine] = useState(() => new RecordingEngine());
 
   const screen = useSyncExternalStore(screenManager.subscribe, screenManager.getSnapshot);
   const camera = useSyncExternalStore(cameraManager.subscribe, cameraManager.getSnapshot);
   const devices = useSyncExternalStore(deviceManager.subscribe, deviceManager.getSnapshot);
+  const recording = useSyncExternalStore(
+    recordingEngine.subscribe,
+    recordingEngine.getSnapshot,
+  );
 
   const [screenConfig, setScreenConfig] = useState<ScreenCaptureConfig>(DEFAULT_SCREEN_CONFIG);
   const [cameraConfig, setCameraConfig] = useState<ScreenCaptureConfig>(DEFAULT_SCREEN_CONFIG);
 
   const [screenError, setScreenError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [includeMicrophone, setIncludeMicrophone] = useState(false);
+  const [preparingRecording, setPreparingRecording] = useState(false);
+  const preparingRecordingRef = useRef(false);
   const [cameraPermission, setCameraPermission] = useState<
     PermissionState | 'checking' | 'unsupported'
   >('checking');
@@ -66,8 +79,19 @@ function App() {
     }
   };
 
-  const handleStopCapture = () => {
+  const handleStopCapture = async () => {
     setScreenError(null);
+
+    // Finalize before the tracks disappear. track.stop() does not fire
+    // "ended" and MediaRecorder auto-stop is not guaranteed afterwards.
+    if (recording.state === 'recording' || recording.state === 'finalizing') {
+      try {
+        await recordingEngine.stop();
+      } catch (error) {
+        setRecordingError(getRecordingErrorMessage(error));
+      }
+    }
+
     screenManager.stopCapture();
   };
 
@@ -94,17 +118,62 @@ function App() {
     cameraManager.stopCapture();
   };
 
+  const handleStartRecording = async () => {
+    const stream = screen.stream;
+
+    if (!stream || preparingRecordingRef.current) {
+      return;
+    }
+
+    setRecordingError(null);
+    preparingRecordingRef.current = true;
+    setPreparingRecording(true);
+    let input: Awaited<ReturnType<typeof prepareRecordingInput>> | undefined;
+
+    try {
+      input = await prepareRecordingInput(stream, includeMicrophone);
+      // The capture may have ended while the microphone prompt was open.
+      if (screenManager.getStream() !== stream) return;
+
+      recordingEngine.start(input.stream, input.release);
+      input = undefined; // The recording engine now releases these resources.
+    } catch (error) {
+      if (screenManager.getStream() === stream) {
+        setRecordingError(getRecordingErrorMessage(error));
+      }
+    } finally {
+      input?.release();
+      preparingRecordingRef.current = false;
+      setPreparingRecording(false);
+    }
+  };
+
+  const handleStopRecording = async () => {
+    setRecordingError(null);
+
+    try {
+      await recordingEngine.stop();
+    } catch (error) {
+      setRecordingError(getRecordingErrorMessage(error));
+    } finally {
+      // Stop Recording also ends screen sharing, but only after the final
+      // chunk has been flushed into the file.
+      screenManager.stopCapture();
+    }
+  };
+
   // The managers own the media lifecycle; unmounting releases every track,
   // invalidates pending permission requests and removes track listeners.
   useEffect(() => {
     void deviceManager.refresh();
 
     return () => {
+      recordingEngine.dispose();
       screenManager.dispose();
       cameraManager.dispose();
       deviceManager.dispose();
     };
-  }, [screenManager, cameraManager, deviceManager]);
+  }, [screenManager, cameraManager, deviceManager, recordingEngine]);
 
   useEffect(() => {
     let active = true;
@@ -140,6 +209,7 @@ function App() {
   }, []);
 
   const previewLayout = screen.stream && camera.stream ? 'split' : 'single';
+  const recordingErrorMessage = recordingError ?? recording.error?.message ?? null;
 
   return (
     <main className="capture-test">
@@ -148,6 +218,9 @@ function App() {
 
       <p role="status">
         Capture status: <strong>{screen.state}</strong>
+      </p>
+      <p role="status">
+        Recording status: <strong>{recording.state}</strong>
       </p>
       <p role="status">
         Camera status: <strong>{camera.state}</strong>
@@ -176,6 +249,21 @@ function App() {
         onCameraConfigChange={setCameraConfig}
         onSelectDevice={deviceManager.select}
       />
+
+      <label className="checkbox-row">
+        <input
+          type="checkbox"
+          checked={includeMicrophone}
+          disabled={
+            preparingRecording ||
+            recording.state === 'recording' ||
+            recording.state === 'finalizing' ||
+            !support.camera
+          }
+          onChange={(event) => setIncludeMicrophone(event.target.checked)}
+        />
+        Include microphone in recording
+      </label>
 
       <div className="capture-actions">
         <button
@@ -209,6 +297,29 @@ function App() {
         >
           {camera.state === 'requesting' ? 'Cancel' : 'Stop Camera'}
         </button>
+
+        <button
+          type="button"
+          onClick={handleStartRecording}
+          disabled={
+            screen.state !== 'capturing' ||
+            preparingRecording ||
+            recording.state === 'recording' ||
+            recording.state === 'finalizing'
+          }
+        >
+          {preparingRecording
+            ? 'Preparing audio…'
+            : recording.state === 'recording' ? 'Recording…' : 'Start Recording'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleStopRecording}
+          disabled={recording.state !== 'recording'}
+        >
+          {recording.state === 'finalizing' ? 'Finalizing…' : 'Stop Recording'}
+        </button>
       </div>
 
       {screenError && (
@@ -228,6 +339,13 @@ function App() {
         </p>
       )}
 
+      {screen.requested?.audio && screen.actual && !screen.actual.hasAudio && (
+        <p role="status" className="capture-summary">
+          No shared audio was provided. To include it, share again and enable audio in the
+          browser picker if the selected source offers it.
+        </p>
+      )}
+
       {camera.requested && (
         <p role="status" className="capture-summary">
           Camera — requested: {formatConfig(camera.requested)} · actual: {formatActual(camera.actual)}
@@ -238,6 +356,16 @@ function App() {
         <p role="alert" className="capture-error">
           {cameraError}
         </p>
+      )}
+
+      {recordingErrorMessage && (
+        <p role="alert" className="capture-error">
+          {recordingErrorMessage}
+        </p>
+      )}
+
+      {recording.blob && (
+        <RecordingPlayback blob={recording.blob} mimeType={recording.mimeType} />
       )}
     </main>
   );

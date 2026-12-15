@@ -9,14 +9,12 @@ import type { CameraDevice } from '../core/capture/devices/camera-device.manager
 interface VideoSettingsFieldsProps {
   idPrefix: string;
   config: ScreenCaptureConfig;
-  audioLabel: string;
   onChange: (config: ScreenCaptureConfig) => void;
 }
 
 function VideoSettingsFields({
   idPrefix,
   config,
-  audioLabel,
   onChange,
 }: VideoSettingsFieldsProps) {
   return (
@@ -61,15 +59,6 @@ function VideoSettingsFields({
         </select>
       </label>
 
-      <label className="checkbox-row">
-        <input
-          id={`${idPrefix}-audio`}
-          type="checkbox"
-          checked={config.audio}
-          onChange={(event) => onChange({ ...config, audio: event.target.checked })}
-        />
-        {audioLabel}
-      </label>
     </>
   );
 }
@@ -104,9 +93,18 @@ export function CaptureSettings({
         <VideoSettingsFields
           idPrefix="screen"
           config={screenConfig}
-          audioLabel="Share system audio"
           onChange={onScreenConfigChange}
         />
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={screenConfig.audio}
+            onChange={(event) =>
+              onScreenConfigChange({ ...screenConfig, audio: event.target.checked })
+            }
+          />
+          Request shared audio
+        </label>
       </fieldset>
 
       <fieldset disabled={cameraDisabled}>
@@ -114,7 +112,6 @@ export function CaptureSettings({
         <VideoSettingsFields
           idPrefix="camera"
           config={cameraConfig}
-          audioLabel="Capture microphone"
           onChange={onCameraConfigChange}
         />
 

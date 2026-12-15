@@ -242,7 +242,7 @@
   font-size: 0.95rem;
 }
 
-.capture-settings .checkbox-row {
+.capture-test .checkbox-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -273,6 +273,34 @@
   font-size: 0.9rem;
   text-align: center;
   opacity: 0.85;
+}
+
+.recording-result {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  width: min(100%, 1080px);
+}
+
+.recording-playback {
+  width: 100%;
+  max-height: 420px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #000;
+}
+
+.recording-download {
+  font: inherit;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-h);
+  text-decoration: none;
+}
+
+.recording-download:hover {
+  border-color: var(--accent-border);
 }
 
 .preview {
