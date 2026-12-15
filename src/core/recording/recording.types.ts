@@ -1,6 +1,6 @@
 import type { RecordingError } from './recording.errors';
 
-export type RecordingState = 'idle' | 'recording' | 'finalizing' | 'completed';
+export type RecordingState = 'idle' | 'recording' | 'paused' | 'finalizing' | 'completed';
 
 export interface RecordingSnapshot {
   readonly state: RecordingState;

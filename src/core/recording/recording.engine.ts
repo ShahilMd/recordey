@@ -53,7 +53,7 @@ export class RecordingEngine {
   getSnapshot = (): RecordingSnapshot => this.snapshot;
 
   start(stream: MediaStream, releaseInput?: () => void): void {
-    if (this.state === 'recording' || this.state === 'finalizing') {
+    if (this.isActive() || this.state === 'finalizing') {
       throw new RecordingError(
         'invalid-state',
         'A recording is already active or finalizing.',
@@ -125,6 +125,40 @@ export class RecordingEngine {
     this.commit();
   }
 
+  pause(): void {
+    this.changePauseState('pause', 'recording', 'paused');
+  }
+
+  resume(): void {
+    this.changePauseState('resume', 'paused', 'recording');
+  }
+
+  private changePauseState(
+    action: 'pause' | 'resume',
+    expected: 'recording' | 'paused',
+    next: 'recording' | 'paused',
+  ): void {
+    const recorder = this.recorder;
+    if (this.state !== expected || !recorder || recorder.state !== expected) {
+      throw new RecordingError('invalid-state', `Cannot ${action} the recording right now.`);
+    }
+
+    try {
+      recorder[action]();
+    } catch (error) {
+      throw new RecordingError('recorder-error', `The browser could not ${action} recording.`, {
+        cause: error,
+      });
+    }
+
+    this.state = next;
+    this.commit();
+  }
+
+  private isActive(): boolean {
+    return this.state === 'recording' || this.state === 'paused';
+  }
+
   /**
    * Resolves once the final chunk has been produced. Repeated calls share one
    * promise, and the browser Stop Sharing path settles the same deferred.
@@ -141,7 +175,7 @@ export class RecordingEngine {
       return Promise.resolve(this.blob);
     }
 
-    if (this.state !== 'recording') {
+    if (!this.isActive()) {
       return Promise.reject(
         new RecordingError('invalid-state', 'There is no active recording to stop.'),
       );
@@ -193,8 +227,8 @@ export class RecordingEngine {
 
   private requestStop(): void {
     // Both the app button and the browser's Stop Sharing button land here;
-    // only the first transition out of 'recording' wins.
-    if (this.state !== 'recording') {
+    // only the first transition into finalizing wins.
+    if (!this.isActive()) {
       return;
     }
 
@@ -236,7 +270,7 @@ export class RecordingEngine {
   };
 
   private handleStop = (): void => {
-    if (this.state !== 'recording' && this.state !== 'finalizing') {
+    if (!this.isActive() && this.state !== 'finalizing') {
       return;
     }
 

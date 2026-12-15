@@ -71,6 +71,16 @@ export class FakeMediaRecorder extends EventTarget {
     this.state = 'inactive';
   }
 
+  pause(): void {
+    if (this.state !== 'recording') throw new Error('Recorder is not recording.');
+    this.state = 'paused';
+  }
+
+  resume(): void {
+    if (this.state !== 'paused') throw new Error('Recorder is not paused.');
+    this.state = 'recording';
+  }
+
   emitData(data: Blob): void {
     this.dispatchEvent(new FakeDataEvent(data));
   }

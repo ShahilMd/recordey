@@ -134,6 +134,42 @@ test('browser stop sharing finalizes through the same flow', async () => {
   assert.equal(recorder.stopCalls, 1, 'the ended track does not stop it twice');
 });
 
+test('pause and resume preserve the same recorder and captured tracks', async () => {
+  const { engine, recorder, track } = setup();
+  recorder.emitData(new Blob(['before']));
+  engine.pause();
+  assert.equal(engine.getSnapshot().state, 'paused');
+  assert.equal(recorder.state, 'paused');
+  assert.equal(track.stopCalls, 0);
+  assert.throws(() => engine.start(recorder.stream), isRecordingError('invalid-state'));
+  assert.throws(() => engine.pause(), isRecordingError('invalid-state'));
+
+  engine.resume();
+  assert.equal(engine.getSnapshot().state, 'recording');
+  assert.equal(recorder.state, 'recording');
+  assert.equal(FakeMediaRecorder.instances.length, 1);
+  assert.throws(() => engine.resume(), isRecordingError('invalid-state'));
+  const result = engine.stop();
+  recorder.finish(new Blob(['after']));
+  assert.equal(await (await result).text(), 'beforeafter');
+});
+
+test('both stop paths finalize a paused recording exactly once', async () => {
+  for (const stopFromBrowser of [false, true]) {
+    const { engine, recorder, track } = setup();
+    engine.pause();
+    if (stopFromBrowser) track.endExternally();
+
+    const pending = engine.stop();
+    assert.equal(engine.getSnapshot().state, 'finalizing');
+    assert.equal(engine.stop(), pending);
+    recorder.finish(new Blob(['final chunk']));
+    assert.equal(await (await pending).text(), 'final chunk');
+    assert.equal(engine.getSnapshot().state, 'completed');
+    assert.equal(recorder.stopCalls, 1);
+  }
+});
+
 test('a track ending after the button was pressed produces one result', async () => {
   const { engine, recorder, track } = setup();
 
