@@ -1,16 +1,29 @@
+import { CaptureError, toCaptureError } from '../capture.errors.ts';
+import { hasLiveVideoTrack, readActualSettings } from '../capture.media.ts';
+import { DEFAULT_CAMERA_CONFIG, toVideoConstraints } from '../capture.presets.ts';
 import type {
+  ActualCaptureSettings,
+  CameraCaptureConfig,
   CameraListener,
   CameraSnapshot,
   CaptureHealth,
   CaptureState,
 } from '../capture.types';
 
-const IDLE_SNAPSHOT: CameraSnapshot = { state: 'idle', stream: null, health: 'idle' };
+const IDLE_SNAPSHOT: CameraSnapshot = {
+  state: 'idle',
+  stream: null,
+  requested: null,
+  actual: null,
+  health: 'idle',
+};
 
 export class CameraCaptureManager {
   private cameraState: CaptureState = 'idle';
   private cameraStream: MediaStream | null = null;
   private cameraHealth: CaptureHealth = 'idle';
+  private requested: CameraCaptureConfig | null = null;
+  private actual: ActualCaptureSettings | null = null;
   private requestId = 0;
   private listeners = new Set<CameraListener>();
   private snapshot: CameraSnapshot = IDLE_SNAPSHOT;
@@ -37,72 +50,73 @@ export class CameraCaptureManager {
     return this.cameraHealth;
   }
 
-  async startCapture(): Promise<MediaStream> {
-    if (
-      typeof navigator === 'undefined' ||
-      typeof navigator.mediaDevices?.getUserMedia !== 'function'
-    ) {
-      throw new Error(
+  async startCapture(config: CameraCaptureConfig = DEFAULT_CAMERA_CONFIG): Promise<MediaStream> {
+    const mediaDevices = globalThis.navigator?.mediaDevices;
+
+    if (!mediaDevices || typeof mediaDevices.getUserMedia !== 'function') {
+      throw new CaptureError(
+        'unsupported',
         'Camera access requires a secure context (HTTPS or localhost) and a browser that supports getUserMedia.',
       );
     }
 
     if (this.cameraState !== 'idle') {
-      throw new Error('Camera capture is already active or pending.');
+      throw new CaptureError('invalid-state', 'Camera capture is already active or pending.');
     }
 
     const requestId = ++this.requestId;
 
     this.cameraState = 'requesting';
     this.cameraHealth = 'idle';
+    this.requested = { ...config };
+    this.actual = null;
     this.commit();
 
     let captureStream: MediaStream;
 
     try {
-      captureStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: false,
+      captureStream = await mediaDevices.getUserMedia({
+        video: toVideoConstraints(config, config.deviceId),
+        audio: config.audio,
       });
     } catch (error) {
       // Invalidated request: report cancellation, never the stale browser error.
       if (requestId !== this.requestId) {
-        throw new DOMException('Camera capture request was cancelled.', 'AbortError');
+        throw new CaptureError('cancelled', undefined, { cause: error });
       }
 
       // Current request: this is a real failure for the active session.
       this.cameraState = 'idle';
+      this.cameraHealth = 'idle';
+      this.requested = null;
       this.commit();
-      throw error;
+      throw toCaptureError(error);
     }
 
     // The request was cancelled or the manager was disposed while the
     // permission prompt was open. Release the tracks we just received.
     if (requestId !== this.requestId) {
       captureStream.getTracks().forEach((track) => track.stop());
-      throw new DOMException('Camera capture request was cancelled.', 'AbortError');
+      throw new CaptureError('cancelled');
     }
 
-    if (!this.hasLiveVideoTrack(captureStream)) {
+    if (!hasLiveVideoTrack(captureStream)) {
       captureStream.getTracks().forEach((track) => track.stop());
       this.cameraState = 'idle';
+      this.cameraHealth = 'idle';
+      this.requested = null;
       this.commit();
-
-      throw new Error('Camera capture did not provide a live video track.');
+      throw new CaptureError('no-live-track');
     }
 
     this.cameraStream = captureStream;
     this.cameraState = 'capturing';
     this.cameraHealth = this.deriveHealth(captureStream);
+    this.actual = readActualSettings(captureStream);
     this.attachStream(captureStream);
     this.commit();
 
     return captureStream;
-  }
-
-  private hasLiveVideoTrack(stream: MediaStream): boolean {
-    const videoTracks = stream.getVideoTracks();
-    return videoTracks.length > 0 && videoTracks.some((t) => t.readyState === 'live');
   }
 
   handleTrackEnded(track: MediaStreamTrack): boolean {
@@ -123,6 +137,8 @@ export class CameraCaptureManager {
     this.cameraStream = null;
     this.cameraState = 'idle';
     this.cameraHealth = 'ended';
+    this.requested = null;
+    this.actual = null;
     this.commit();
 
     return true;
@@ -133,11 +149,17 @@ export class CameraCaptureManager {
     this.requestId += 1;
 
     const stream = this.cameraStream;
-    const wasActive = stream !== null || this.cameraState !== 'idle';
+    const wasActive =
+      stream !== null ||
+      this.cameraState !== 'idle' ||
+      this.requested !== null ||
+      this.actual !== null;
 
     this.cameraStream = null;
     this.cameraState = 'idle';
     this.cameraHealth = 'idle';
+    this.requested = null;
+    this.actual = null;
 
     if (stream) {
       this.releaseStream(stream);
@@ -156,6 +178,8 @@ export class CameraCaptureManager {
     this.cameraStream = null;
     this.cameraState = 'idle';
     this.cameraHealth = 'idle';
+    this.requested = null;
+    this.actual = null;
 
     if (stream) {
       this.releaseStream(stream);
@@ -225,6 +249,8 @@ export class CameraCaptureManager {
     this.snapshot = {
       state: this.cameraState,
       stream: this.cameraStream,
+      requested: this.requested,
+      actual: this.actual,
       health: this.cameraHealth,
     };
 
