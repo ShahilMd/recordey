@@ -32,6 +32,7 @@ export const DEFAULT_SCREEN_CONFIG: ScreenCaptureConfig = {
 
 export const DEFAULT_CAMERA_CONFIG: CameraCaptureConfig = {
   ...DEFAULT_SCREEN_CONFIG,
+  resolution: '720p',
   deviceId: null,
 };
 

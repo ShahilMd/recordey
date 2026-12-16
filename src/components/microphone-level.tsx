@@ -63,7 +63,7 @@ export function MicrophoneLevel({ stream, onError }: { stream: MediaStream; onEr
         </Button>
         {testing && <meter ref={meterRef} min={0} max={1} aria-label="Microphone input level" />}
       </div>
-      {testing && <p className="input-note">Speak to check the input level.</p>}
+      {testing && <p className="input-note">Speak and watch the meter.</p>}
     </div>
   );
 }

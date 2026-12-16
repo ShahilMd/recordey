@@ -24,7 +24,8 @@ import { RecordingPlayback } from './components/recording-playback';
 import { ScreenPreview } from './components/screen-preview';
 import { CameraCaptureManager } from './core/capture/camera/camera-capture.manager';
 import { getCaptureErrorMessage, isCancellation } from './core/capture/capture.errors';
-import { DEFAULT_SCREEN_CONFIG } from './core/capture/capture.presets';
+import type { RecordingDiagnostics } from './core/composition/recording-performance';
+import { DEFAULT_CAMERA_CONFIG, DEFAULT_SCREEN_CONFIG } from './core/capture/capture.presets';
 import { detectCaptureSupport } from './core/capture/capture.support';
 import type {
   ActualCaptureSettings,
@@ -90,7 +91,12 @@ function App() {
   );
 
   const [screenConfig, setScreenConfig] = useState<ScreenCaptureConfig>(DEFAULT_SCREEN_CONFIG);
-  const [cameraConfig, setCameraConfig] = useState<ScreenCaptureConfig>(DEFAULT_SCREEN_CONFIG);
+  const [cameraConfig, setCameraConfig] = useState<ScreenCaptureConfig>(DEFAULT_CAMERA_CONFIG);
+  const [lastRecordingDetails, setLastRecordingDetails] = useState<{
+    screen: ActualCaptureSettings | null;
+    camera: ActualCaptureSettings | null;
+    composition?: RecordingDiagnostics;
+  } | null>(null);
 
   const [webcamLayout] = useState(createWebcamLayoutStore);
   const [background, setBackground] = useState(DEFAULT_BACKGROUND_SETTINGS);
@@ -230,11 +236,25 @@ function App() {
     let input: Awaited<ReturnType<typeof prepareRecordingInput>> | undefined;
 
     try {
-      input = await prepareRecordingInput(stream, microphone.stream, camera.stream, webcamLayout.getSnapshot(), background);
+      input = await prepareRecordingInput(stream, microphone.stream, camera.stream, webcamLayout.getSnapshot(), background, {
+        quality: screenConfig,
+        isRecording: () => recordingEngine.getSnapshot().state === 'recording',
+      });
       // The capture may have ended while recording inputs were being prepared.
       if (screenManager.getStream() !== stream) return;
 
-      recordingEngine.start(input.stream, input.release, stream);
+      const { getDiagnostics, release } = input;
+      recordingEngine.start(input.stream, () => {
+        const status = recordingEngine.getSnapshot().state;
+        if (status === 'recording' || status === 'paused' || status === 'finalizing') {
+          setLastRecordingDetails({
+            screen: screen.actual,
+            camera: camera.actual,
+            composition: getDiagnostics?.(),
+          });
+        }
+        release();
+      }, stream);
       input = undefined; // The recording engine now releases these resources.
     } catch (error) {
       if (screenManager.getStream() === stream) {
@@ -347,8 +367,8 @@ function App() {
 
       <main className="studio">
         <div className="studio-intro">
-          <h1>Record your screen</h1>
-          <p>Set up your camera and sound, then choose what to share.</p>
+          <h1>Make your screen recordings look great.</h1>
+          <p>Choose a tab, window, or screen. Add your camera and mic if you need them.</p>
         </div>
         <div className="studio-workspace">
           <section className="studio-stage" aria-label="Recording preview">
@@ -363,7 +383,7 @@ function App() {
                   {!screen.stream && (
                     <div className="preview-placeholder">
                       <StudioIcon name="screen" />
-                      <p>{screen.state === 'requesting' ? 'Choose a source in your browser' : 'Your shared screen appears here'}</p>
+                      <p>{screen.state === 'requesting' ? 'Choose what to share in your browser' : 'Screen preview'}</p>
                     </div>
                   )}
                 </div>
@@ -416,13 +436,13 @@ function App() {
                 ) : (
                   <Button variant="ghost" className="studio-button primary" onClick={handleStartCapture}
                     disabled={!support.screen || isRecordingBusy}>
-                    <StudioIcon name="screen" />{isRecordingBusy ? 'Saving…' : 'Share your screen'}
+                    <StudioIcon name="screen" />{isRecordingBusy ? 'Saving…' : 'Share screen'}
                   </Button>
                 )}
               </div>
             </div>
-            {camera.state === 'requesting' && <p role="status" className="stage-feedback">Waiting for camera permission.</p>}
-            {microphone.state === 'requesting' && <p role="status" className="stage-feedback">Waiting for microphone permission.</p>}
+            {camera.state === 'requesting' && <p role="status" className="stage-feedback">Allow camera access to continue.</p>}
+            {microphone.state === 'requesting' && <p role="status" className="stage-feedback">Allow microphone access to continue.</p>}
             {cameraPermission === 'denied' && (
               <p className="stage-feedback">Allow camera access in your browser settings.</p>
             )}
@@ -436,21 +456,21 @@ function App() {
                 {showFinishedRecording && (
                   <Button variant="ghost" className="studio-button" onClick={handleStartCapture}
                     disabled={!support.screen || isRecordingBusy}>
-                    Choose a screen for the next recording
+                    Share screen again
                   </Button>
                 )}
               </div>
             )}
 
             {!support.secureContext && (
-              <p role="alert" className="capture-error">Open this page over HTTPS or localhost to start capture.</p>
+              <p role="alert" className="capture-error">Use HTTPS or localhost to record.</p>
             )}
             {support.secureContext && !support.screen && (
               <p className="stage-feedback">Screen sharing is unavailable in this browser.</p>
             )}
             {screen.requested?.audio && screen.actual && !screen.actual.hasAudio && (
               <p role="status" className="stage-feedback">
-                The browser provided no shared audio. Share again and enable audio in the picker if available.
+                No shared audio. Share again and turn on audio in the browser picker if available.
               </p>
             )}
           </section>
@@ -477,6 +497,15 @@ function App() {
               <TabsContent value="quality" className="rail-panel">
                 <section className="rail-section quality-section" aria-labelledby="settings-heading">
                   <h2 id="settings-heading">Capture quality</h2>
+                  <Button variant="outline"
+                    disabled={screen.state !== 'idle' || camera.state !== 'idle' || isRecordingBusy}
+                    onClick={() => {
+                      setScreenConfig((current) => ({ ...DEFAULT_SCREEN_CONFIG, audio: current.audio }));
+                      setCameraConfig((current) => ({ ...DEFAULT_CAMERA_CONFIG, audio: current.audio }));
+                    }}>
+                    Use balanced settings
+                  </Button>
+                  <p className="capture-hint">Screen 1080p · Camera 720p · 30 FPS</p>
                   <CaptureSettings
                     screenConfig={screenConfig}
                     cameraConfig={cameraConfig}
@@ -490,9 +519,29 @@ function App() {
                   />
                 </section>
 
-                {(screen.requested || camera.requested) && (
+                {(screen.requested || camera.requested || (recording.blob && lastRecordingDetails)) && (
                   <details className="rail-section capture-details">
                     <summary>Capture details</summary>
+                    {recording.blob && lastRecordingDetails && (
+                      <div>
+                        <h3>Last recording</h3>
+                        <p>Screen source {formatActual(lastRecordingDetails.screen)}</p>
+                        {lastRecordingDetails.camera && <p>Camera source {formatActual(lastRecordingDetails.camera)}</p>}
+                        {recording.mimeType && <p>Format {recording.mimeType}</p>}
+                        {lastRecordingDetails.composition ? (
+                          <>
+                            <p>Canvas {lastRecordingDetails.composition.width} × {lastRecordingDetails.composition.height}
+                              {' / '}{Math.round(lastRecordingDetails.composition.targetFps)} FPS target</p>
+                            <p>Canvas draws {lastRecordingDetails.composition.frames}</p>
+                            {lastRecordingDetails.composition.averageGap !== null && (
+                              <p>Draw interval {Math.round(lastRecordingDetails.composition.averageGap)} ms average,
+                                {' '}{Math.round(lastRecordingDetails.composition.longestGap ?? 0)} ms longest</p>
+                            )}
+                            <p>Late draw intervals {lastRecordingDetails.composition.lateGaps}</p>
+                          </>
+                        ) : <p>Direct screen capture</p>}
+                      </div>
+                    )}
                     {screen.requested && (
                       <div>
                         <h3>Screen</h3>

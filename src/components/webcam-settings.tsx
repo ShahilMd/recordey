@@ -56,7 +56,7 @@ export function WebcamSettings({ layoutStore, disabled, cameraStream }: WebcamSe
           <div>
             <span>Position</span>
             <p>{layout.offset ? 'Custom' : positions.find(({ value }) => value === layout.position)?.label}</p>
-            {cameraStream && !disabled && <span>Drag the webcam in the preview.</span>}
+            {cameraStream && !disabled && <span>Drag to move the webcam.</span>}
           </div>
         </div>
         <FluidSlider
@@ -71,7 +71,7 @@ export function WebcamSettings({ layoutStore, disabled, cameraStream }: WebcamSe
           onValueChange={(size) => onChange({ ...layout, size })}
         />
         <label className="webcam-field">
-          <span>Name label</span>
+          <span>Display name</span>
           <input type="text" value={layout.label} maxLength={24} placeholder="Optional"
             onChange={(event) => onChange({ ...layout, label: event.target.value })} />
         </label>

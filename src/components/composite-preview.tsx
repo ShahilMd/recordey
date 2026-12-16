@@ -220,11 +220,13 @@ export function CompositePreview({
     if (event.type !== 'pointermove' || activeDrag?.id !== event.pointerId) return;
 
     const clamp = (value: number) => Math.min(1, Math.max(0, value));
+    const travelX = canvas.width - bounds.overlayWidth;
+    const travelY = canvas.height - bounds.overlayHeight;
     activeDrag.layout = {
       ...scene.current.layout,
       offset: {
-        x: bounds.travelX ? clamp((x - activeDrag.offsetX - bounds.margin) / bounds.travelX) : 0,
-        y: bounds.travelY ? clamp((y - activeDrag.offsetY - bounds.margin) / bounds.travelY) : 0,
+        x: travelX > 0 ? clamp((x - activeDrag.offsetX) / travelX) : 0,
+        y: travelY > 0 ? clamp((y - activeDrag.offsetY) / travelY) : 0,
       },
     };
     drawNowRef.current?.();

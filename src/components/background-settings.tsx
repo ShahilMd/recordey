@@ -175,7 +175,7 @@ export function BackgroundSettings({
       }
     } catch {
       if (id === requestId.current) {
-        onError('Could not read this image. Choose a PNG, JPEG, or WebP file.');
+        onError('Image could not be opened. Try a PNG, JPEG, or WebP file.');
       }
     } finally {
       if (id === requestId.current) setUploading(false);
@@ -287,7 +287,7 @@ export function BackgroundSettings({
 
         {images.length > 0 && (
           <p className="capture-hint">
-            Saved in this browser · up to {MAX_BACKGROUNDS} images
+            This browser saves up to {MAX_BACKGROUNDS} images.
           </p>
         )}
         {background.kind === 'image' && (
@@ -336,9 +336,6 @@ export function BackgroundSettings({
         <header className="library-drawer-header">
           <div>
             <h2>Background library</h2>
-            <p className="capture-hint">
-              {BACKGROUND_LIBRARY.length} images · choose one to use as your background
-            </p>
           </div>
           <Button variant="ghost" size="icon" aria-label="Close library" title="Close"
             onClick={() => setLibraryOpen(false)}>

@@ -266,9 +266,10 @@ interface LabelMetrics {
 const labelMetrics = new WeakMap<CanvasRenderingContext2D, LabelMetrics>();
 
 export function getWebcamBounds(width: number, height: number, layout: WebcamLayout) {
-  const margin = Math.round(Math.min(width, height) * 0.036);
-  const overlayWidth = Math.round(Math.min(width * layout.size / 100, height - margin * 2));
+  const presetMargin = Math.round(Math.min(width, height) * 0.036);
+  const overlayWidth = Math.round(Math.min(width * layout.size / 100, height - presetMargin * 2));
   const overlayHeight = layout.shape === 'wide' ? Math.round(overlayWidth * 9 / 16) : overlayWidth;
+  const margin = layout.offset ? 0 : presetMargin;
   const travelX = Math.max(0, width - overlayWidth - margin * 2);
   const travelY = Math.max(0, height - overlayHeight - margin * 2);
   const relativeX = layout.offset?.x ?? (layout.position.endsWith('left') ? 0 : 1);

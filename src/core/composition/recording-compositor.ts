@@ -1,3 +1,4 @@
+import { createFrameTiming, getRecordingSize, type CompositionOptions, type RecordingDiagnostics } from './recording-performance.ts';
 import { RecordingError } from '../recording/recording.errors.ts';
 import type { WebcamLayout } from './scene-renderer.ts';
 import type { BackgroundSettings } from './scene-background.ts';
@@ -8,7 +9,8 @@ export async function startRecordingCompositor(
   cameraStream?: MediaStream | null,
   layout?: WebcamLayout,
   background?: BackgroundSettings,
-): Promise<{ stream: MediaStream; release: () => void }> {
+  options?: CompositionOptions,
+): Promise<{ stream: MediaStream; release: () => void; getDiagnostics: () => RecordingDiagnostics }> {
   const screenTrack = screenStream.getVideoTracks().find((track) => track.readyState === 'live');
   const cameraTrack = cameraStream?.getVideoTracks().find((track) => track.readyState === 'live');
   if (!screenTrack || (cameraStream && !cameraTrack)) {
@@ -49,13 +51,17 @@ export async function startRecordingCompositor(
     await Promise.all([screen.play(), camera?.play()]);
 
     const { frameRate } = screenTrack.getSettings();
-    const fps = frameRate && frameRate > 0 ? frameRate : 30;
-    const { width, height } = getSceneSize(screen);
+    const limit = options?.quality.frameRate;
+    const fps = Math.min(frameRate && frameRate > 0 ? frameRate : (limit ?? 30), limit ?? Infinity);
+    const source = getSceneSize(screen);
+    const { width, height } = getRecordingSize(source.width, source.height, options?.quality);
+    const timing = createFrameTiming(fps);
     canvas.width = width;
     canvas.height = height;
 
     const draw = () => {
       drawSceneFrame(context, screen, cameraTrack?.readyState === 'live' ? camera : undefined, layout, background);
+      timing.sample(performance.now(), options?.isRecording() ?? true);
     };
 
     output = canvas.captureStream(fps);
@@ -76,7 +82,7 @@ export async function startRecordingCompositor(
     };
     timer = setTimeout(tick, interval);
 
-    return { stream: output, release };
+    return { stream: output, release, getDiagnostics: () => ({ width, height, targetFps: fps, ...timing.snapshot() }) };
   } catch (error) {
     release();
     throw new RecordingError('recorder-error', 'Could not start recording the composed scene.', { cause: error });

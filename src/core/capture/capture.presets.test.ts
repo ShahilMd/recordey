@@ -36,8 +36,8 @@ test('every preset maps to ideal size and frame rate constraints', () => {
 
 test('a device id is requested exactly, and only when provided', () => {
   assert.deepEqual(toVideoConstraints(DEFAULT_CAMERA_CONFIG, 'cam-1'), {
-    width: { ideal: 1920 },
-    height: { ideal: 1080 },
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
     frameRate: { ideal: 30 },
     deviceId: { exact: 'cam-1' },
   });
@@ -49,7 +49,7 @@ test('a device id is requested exactly, and only when provided', () => {
   );
 });
 
-test('defaults prefer 1080p30 without audio', () => {
+test('balanced defaults use 1080p30 for screen and 720p30 for camera', () => {
   assert.deepEqual(DEFAULT_SCREEN_CONFIG, {
     resolution: '1080p',
     frameRate: 30,
@@ -57,7 +57,7 @@ test('defaults prefer 1080p30 without audio', () => {
   });
 
   assert.deepEqual(DEFAULT_CAMERA_CONFIG, {
-    resolution: '1080p',
+    resolution: '720p',
     frameRate: 30,
     audio: false,
     deviceId: null,

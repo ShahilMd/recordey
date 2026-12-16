@@ -1,3 +1,4 @@
+import type { CompositionOptions, RecordingDiagnostics } from '../composition/recording-performance.ts';
 import { startRecordingCompositor } from '../composition/recording-compositor.ts';
 import { DEFAULT_BACKGROUND_SETTINGS } from '../composition/scene-background.ts';
 import type { WebcamLayout } from '../composition/scene-renderer.ts';
@@ -6,6 +7,7 @@ import { RecordingError } from './recording.errors.ts';
 export interface RecordingInput {
   stream: MediaStream;
   release: () => void;
+  getDiagnostics?: () => RecordingDiagnostics;
 }
 
 function liveAudioTracks(stream: MediaStream): MediaStreamTrack[] {
@@ -18,6 +20,7 @@ export async function prepareRecordingInput(
   camera?: MediaStream | null,
   layout?: WebcamLayout,
   background = DEFAULT_BACKGROUND_SETTINGS,
+  options?: CompositionOptions,
 ): Promise<RecordingInput> {
   const input = await prepareAudioInput(screen, microphone);
   if (!camera && background.background.kind === 'none') return input;
@@ -30,10 +33,11 @@ export async function prepareRecordingInput(
   };
 
   try {
-    compositor = await startRecordingCompositor(screen, camera, layout, background);
+    compositor = await startRecordingCompositor(screen, camera, layout, background, options);
     return {
       stream: new MediaStream([...compositor.stream.getVideoTracks(), ...input.stream.getAudioTracks()]),
       release,
+      getDiagnostics: compositor.getDiagnostics,
     };
   } catch (error) {
     release();

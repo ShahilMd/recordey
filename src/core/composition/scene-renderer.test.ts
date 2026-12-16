@@ -14,6 +14,22 @@ test('a dragged webcam keeps its relative position across preview and export siz
 const screenOf = (videoWidth: number, videoHeight: number) =>
   ({ videoWidth, videoHeight }) as HTMLVideoElement;
 
+test('dragged webcams reach every edge while corner presets keep their inset', () => {
+  const width = 1280;
+  const height = 720;
+  const preset = getWebcamBounds(width, height, DEFAULT_WEBCAM_LAYOUT);
+  assert.ok(preset.margin > 0);
+  assert.equal(preset.x + preset.overlayWidth, width - preset.margin);
+  assert.equal(preset.y + preset.overlayHeight, height - preset.margin);
+
+  const start = getWebcamBounds(width, height, { ...DEFAULT_WEBCAM_LAYOUT, offset: { x: 0, y: 0 } });
+  const end = getWebcamBounds(width, height, { ...DEFAULT_WEBCAM_LAYOUT, offset: { x: 1, y: 1 } });
+  assert.equal(start.x, 0);
+  assert.equal(start.y, 0);
+  assert.equal(end.x + end.overlayWidth, width);
+  assert.equal(end.y + end.overlayHeight, height);
+});
+
 test('a missing screen falls back to the preview ceiling', () => {
   assert.deepEqual(getPreviewSize(null), { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
 });
