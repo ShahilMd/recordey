@@ -457,7 +457,9 @@ function App() {
               </div>
             </div>
             {camera.state === 'requesting' && <p role="status" className="stage-feedback">Allow camera access to continue.</p>}
-            {microphone.state === 'requesting' && <p role="status" className="stage-feedback">Allow microphone access to continue.</p>}
+            <p role="status" className="visually-hidden">
+              {microphone.state === 'requesting' ? 'Allow microphone access to continue.' : ''}
+            </p>
             {cameraPermission === 'denied' && (
               <p className="stage-feedback">Allow camera access in your browser settings.</p>
             )}
