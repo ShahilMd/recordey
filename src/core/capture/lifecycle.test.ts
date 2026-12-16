@@ -1,87 +1,20 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { CameraCaptureManager } from './camera/camera-capture.manager.ts';
+import { CaptureError, isCancellation } from './capture.errors.ts';
+import {
+  FakeStream,
+  FakeTrack,
+  asStream,
+  asTrack,
+  deferred,
+  installMediaDevices,
+  restoreNavigator,
+} from './capture.test-utils.ts';
 import type { CameraSnapshot, CaptureSnapshot } from './capture.types';
 import { ScreenCaptureManager } from './screen/screen-capture.manager.ts';
 
-class FakeTrack extends EventTarget {
-  readyState: MediaStreamTrackState = 'live';
-  muted = false;
-  stopCalls = 0;
-
-  stop(): void {
-    // Real tracks do not fire "ended" when stopped by their owner.
-    this.stopCalls += 1;
-    this.readyState = 'ended';
-  }
-
-  endExternally(): void {
-    this.readyState = 'ended';
-    this.dispatchEvent(new Event('ended'));
-  }
-
-  setMuted(muted: boolean): void {
-    this.muted = muted;
-    this.dispatchEvent(new Event(muted ? 'mute' : 'unmute'));
-  }
-}
-
-class FakeStream {
-  tracks: FakeTrack[];
-
-  constructor(tracks: FakeTrack[]) {
-    this.tracks = tracks;
-  }
-
-  getTracks(): FakeTrack[] {
-    return this.tracks;
-  }
-
-  getVideoTracks(): FakeTrack[] {
-    return this.tracks;
-  }
-}
-
-const asStream = (stream: FakeStream): MediaStream => stream as unknown as MediaStream;
-const asTrack = (track: FakeTrack): MediaStreamTrack =>
-  track as unknown as MediaStreamTrack;
-
-function installMediaDevices(devices: {
-  getDisplayMedia?: () => Promise<MediaStream>;
-  getUserMedia?: () => Promise<MediaStream>;
-}): void {
-  Object.defineProperty(globalThis, 'navigator', {
-    value: { mediaDevices: devices },
-    configurable: true,
-  });
-}
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, resolve, reject };
-}
-
-const isAbortError = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'AbortError';
-
-const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-
-afterEach(() => {
-  if (originalNavigator) {
-    Object.defineProperty(globalThis, 'navigator', originalNavigator);
-  }
-});
+afterEach(restoreNavigator);
 
 test('screen and camera capture operate independently', async () => {
   const screenStream = new FakeStream([new FakeTrack()]);
@@ -247,7 +180,7 @@ test('stopping while a screen request is pending discards the late stream', asyn
 
   pendingStream.resolve(asStream(new FakeStream([track])));
 
-  await assert.rejects(pendingCapture, isAbortError);
+  await assert.rejects(pendingCapture, isCancellation);
   assert.equal(track.stopCalls, 1, 'late tracks are stopped');
   assert.equal(manager.getState(), 'idle');
   assert.equal(manager.getStream(), null);
@@ -271,7 +204,7 @@ test('disposing while a camera request is pending discards the late stream', asy
   const notificationsAtDispose = notifications;
   pendingStream.resolve(asStream(new FakeStream([track])));
 
-  await assert.rejects(pendingCapture, isAbortError);
+  await assert.rejects(pendingCapture, isCancellation);
   assert.equal(track.stopCalls, 1);
   assert.equal(manager.getState(), 'idle');
   assert.equal(notifications, notificationsAtDispose, 'disposed manager stops emitting');
@@ -332,7 +265,7 @@ test('a stale screen permission failure is reported as cancellation', async () =
   await pendingB;
 
   first.reject(new DOMException('Permission denied', 'NotAllowedError'));
-  await assert.rejects(pendingA, isAbortError);
+  await assert.rejects(pendingA, isCancellation);
 
   assert.equal(manager.getState(), 'capturing');
   assert.equal(manager.getStream(), asStream(secondStream));
@@ -358,7 +291,7 @@ test('a stale camera permission failure is reported as cancellation', async () =
   await pendingB;
 
   first.reject(new DOMException('Permission denied', 'NotAllowedError'));
-  await assert.rejects(pendingA, isAbortError);
+  await assert.rejects(pendingA, isCancellation);
 
   assert.equal(manager.getState(), 'capturing');
   assert.equal(manager.getStream(), asStream(secondStream));
@@ -423,7 +356,10 @@ test('a current screen permission failure is surfaced as a real error', async ()
   await assert.rejects(
     manager.startCapture(),
     (error: unknown) =>
-      error instanceof DOMException && error.name === 'NotAllowedError',
+      error instanceof CaptureError &&
+      error.code === 'permission-denied' &&
+      error.cause instanceof DOMException &&
+      error.cause.name === 'NotAllowedError',
   );
 
   assert.equal(manager.getState(), 'idle');
@@ -441,7 +377,165 @@ test('a current camera permission failure is surfaced as a real error', async ()
   await assert.rejects(
     manager.startCapture(),
     (error: unknown) =>
-      error instanceof DOMException && error.name === 'NotAllowedError',
+      error instanceof CaptureError &&
+      error.code === 'permission-denied' &&
+      error.cause instanceof DOMException &&
+      error.cause.name === 'NotAllowedError',
+  );
+
+  assert.equal(manager.getState(), 'idle');
+});
+
+test('screen capture forwards preset constraints and reports requested/actual settings', async () => {
+  let constraints: unknown;
+  const track = new FakeTrack();
+  track.settings = { width: 1280, height: 720, frameRate: 30 };
+  const stream = new FakeStream([track]);
+
+  installMediaDevices({
+    getDisplayMedia: async (input) => {
+      constraints = input;
+      return asStream(stream);
+    },
+  });
+
+  const manager = new ScreenCaptureManager();
+  const requested = { resolution: '720p', frameRate: 24, audio: true } as const;
+
+  await manager.startCapture(requested);
+
+  assert.deepEqual(constraints, {
+    video: {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 24 },
+    },
+    audio: true,
+  });
+
+  const snapshot = manager.getSnapshot();
+  assert.deepEqual(snapshot.requested, requested);
+  assert.deepEqual(snapshot.actual, {
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    deviceId: null,
+    hasAudio: false,
+  });
+
+  manager.stopCapture();
+
+  assert.equal(manager.getSnapshot().requested, null);
+  assert.equal(manager.getSnapshot().actual, null);
+});
+
+test('camera capture pins a selected device and reports actual audio and settings', async () => {
+  let constraints: unknown;
+  const video = new FakeTrack();
+  video.settings = { width: 1920, height: 1080, frameRate: 60, deviceId: 'cam-2' };
+  const audio = new FakeTrack();
+  const stream = new FakeStream([video], [audio]);
+
+  installMediaDevices({
+    getUserMedia: async (input) => {
+      constraints = input;
+      return asStream(stream);
+    },
+  });
+
+  const manager = new CameraCaptureManager();
+  const requested = {
+    resolution: '1080p',
+    frameRate: 60,
+    audio: true,
+    deviceId: 'cam-2',
+  } as const;
+
+  await manager.startCapture(requested);
+
+  assert.deepEqual(constraints, {
+    video: {
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+      frameRate: { ideal: 60 },
+      deviceId: { exact: 'cam-2' },
+    },
+    audio: true,
+  });
+
+  const snapshot = manager.getSnapshot();
+  assert.deepEqual(snapshot.requested, requested);
+  assert.equal(snapshot.actual?.deviceId, 'cam-2');
+  assert.equal(snapshot.actual?.hasAudio, true);
+
+  manager.stopCapture();
+
+  assert.equal(manager.getSnapshot().actual, null);
+});
+
+test('starting a capture while another request is pending is an invalid state', async () => {
+  const pendingStream = deferred<MediaStream>();
+
+  installMediaDevices({
+    getDisplayMedia: () => pendingStream.promise,
+    getUserMedia: () => pendingStream.promise,
+  });
+
+  const screenManager = new ScreenCaptureManager();
+  const cameraManager = new CameraCaptureManager();
+
+  const pendingScreen = screenManager.startCapture();
+  const pendingCamera = cameraManager.startCapture();
+
+  await assert.rejects(
+    screenManager.startCapture(),
+    (error: unknown) => error instanceof CaptureError && error.code === 'invalid-state',
+  );
+  await assert.rejects(
+    cameraManager.startCapture(),
+    (error: unknown) => error instanceof CaptureError && error.code === 'invalid-state',
+  );
+
+  pendingScreen.catch(() => {});
+  pendingCamera.catch(() => {});
+  screenManager.dispose();
+  cameraManager.dispose();
+});
+
+test('capture reports an unsupported environment as a structured error', async () => {
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {},
+    configurable: true,
+  });
+
+  const screenManager = new ScreenCaptureManager();
+  const cameraManager = new CameraCaptureManager();
+
+  await assert.rejects(
+    screenManager.startCapture(),
+    (error: unknown) => error instanceof CaptureError && error.code === 'unsupported',
+  );
+  await assert.rejects(
+    cameraManager.startCapture(),
+    (error: unknown) => error instanceof CaptureError && error.code === 'unsupported',
+  );
+});
+
+test('a current browser AbortError is surfaced, not swallowed as a cancellation', async () => {
+  installMediaDevices({
+    getDisplayMedia: async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    },
+  });
+
+  const manager = new ScreenCaptureManager();
+
+  await assert.rejects(
+    manager.startCapture(),
+    (error: unknown) =>
+      error instanceof CaptureError &&
+      error.code === 'aborted' &&
+      !isCancellation(error),
   );
 
   assert.equal(manager.getState(), 'idle');
