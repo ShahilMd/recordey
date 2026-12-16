@@ -1,4 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore, useState } from 'react';
+import { AnimatedToastStack, useAnimatedToastStack } from './components/motion/animated-toast-stack';
+import { ThemeToggle } from './components/motion/theme-toggle';
+import { useCallback, useEffect, useRef, useSyncExternalStore, useState } from 'react';
 import './App.css';
 import { CaptureSettings } from './components/capture-settings';
 import { BackgroundSettings } from './components/background-settings';
@@ -7,7 +9,7 @@ import { MicrophoneLevel } from './components/microphone-level';
 import { Button } from './components/motion/button/base';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/motion/tabs';
 import { WebcamSettings } from './components/webcam-settings';
-import { DEFAULT_WEBCAM_LAYOUT } from './core/composition/scene-renderer';
+import { createWebcamLayoutStore } from './core/composition/webcam-layout-store';
 import { DEFAULT_BACKGROUND_SETTINGS, type BackgroundSettings as BackgroundSettingsValue } from './core/composition/scene-background';
 import {
   readBackgrounds,
@@ -90,11 +92,7 @@ function App() {
   const [screenConfig, setScreenConfig] = useState<ScreenCaptureConfig>(DEFAULT_SCREEN_CONFIG);
   const [cameraConfig, setCameraConfig] = useState<ScreenCaptureConfig>(DEFAULT_SCREEN_CONFIG);
 
-  const [screenError, setScreenError] = useState<string | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [recordingError, setRecordingError] = useState<string | null>(null);
-  const [microphoneError, setMicrophoneError] = useState<string | null>(null);
-  const [webcamLayout, setWebcamLayout] = useState(DEFAULT_WEBCAM_LAYOUT);
+  const [webcamLayout] = useState(createWebcamLayoutStore);
   const [background, setBackground] = useState(DEFAULT_BACKGROUND_SETTINGS);
   // The uploaded library is read once, then kept in step by every add/remove.
   // Reads are cheap and synchronous, so the swatches are right on first paint.
@@ -144,20 +142,33 @@ function App() {
     return writeBackgrounds(images);
   };
 
+  const { toasts, showToast, dismissToast, pause, resume } = useAnimatedToastStack({ limit: 5 });
+
+  const notifyError = useCallback((message: string) => {
+    showToast({ title: message, status: 'error', duration: 6500 });
+  }, [showToast]);
+
+  const engineError = recording.error;
+  useEffect(() => {
+    if (engineError) notifyError(engineError.message);
+  }, [engineError, notifyError]);
+
+  const reportRecordingError = (error: unknown) => {
+    if (recordingEngine.getSnapshot().error !== error) notifyError(getRecordingErrorMessage(error));
+  };
+
   const handleStartCapture = async () => {
-    setScreenError(null);
 
     try {
       await screenManager.startCapture(screenConfig);
     } catch (error) {
       if (isCancellation(error)) return;
 
-      setScreenError(getCaptureErrorMessage(error));
+      notifyError(getCaptureErrorMessage(error));
     }
   };
 
   const handleStopCapture = async () => {
-    setScreenError(null);
     const stream = screenManager.getStream();
 
     // Finalize before the tracks disappear. track.stop() does not fire
@@ -166,7 +177,7 @@ function App() {
       try {
         await recordingEngine.stop();
       } catch (error) {
-        setRecordingError(getRecordingErrorMessage(error));
+        reportRecordingError(error);
       }
     }
 
@@ -174,7 +185,6 @@ function App() {
   };
 
   const handleStartCamera = async () => {
-    setCameraError(null);
 
     try {
       await cameraManager.startCapture({
@@ -187,17 +197,15 @@ function App() {
     } catch (error) {
       if (isCancellation(error)) return;
 
-      setCameraError(getCaptureErrorMessage(error));
+      notifyError(getCaptureErrorMessage(error));
     }
   };
 
   const handleStopCamera = () => {
-    setCameraError(null);
     cameraManager.stopCapture();
   };
 
   const handleToggleMicrophone = async () => {
-    setMicrophoneError(null);
     if (microphone.state !== 'idle') {
       microphoneManager.stopCapture();
       return;
@@ -206,7 +214,7 @@ function App() {
     try {
       await microphoneManager.startCapture();
     } catch (error) {
-      if (!isCancellation(error)) setMicrophoneError(getCaptureErrorMessage(error));
+      if (!isCancellation(error)) notifyError(getCaptureErrorMessage(error));
     }
   };
 
@@ -217,13 +225,12 @@ function App() {
       return;
     }
 
-    setRecordingError(null);
     preparingRecordingRef.current = true;
     setPreparingRecording(true);
     let input: Awaited<ReturnType<typeof prepareRecordingInput>> | undefined;
 
     try {
-      input = await prepareRecordingInput(stream, microphone.stream, camera.stream, webcamLayout, background);
+      input = await prepareRecordingInput(stream, microphone.stream, camera.stream, webcamLayout.getSnapshot(), background);
       // The capture may have ended while recording inputs were being prepared.
       if (screenManager.getStream() !== stream) return;
 
@@ -231,7 +238,7 @@ function App() {
       input = undefined; // The recording engine now releases these resources.
     } catch (error) {
       if (screenManager.getStream() === stream) {
-        setRecordingError(getRecordingErrorMessage(error));
+        reportRecordingError(error);
       }
     } finally {
       input?.release();
@@ -241,13 +248,12 @@ function App() {
   };
 
   const handleStopRecording = async () => {
-    setRecordingError(null);
     const stream = screenManager.getStream();
 
     try {
       await recordingEngine.stop();
     } catch (error) {
-      setRecordingError(getRecordingErrorMessage(error));
+      reportRecordingError(error);
     } finally {
       // Stop Recording also ends screen sharing, but only after the final
       // chunk has been flushed into the file.
@@ -256,7 +262,6 @@ function App() {
   };
 
   const handleToggleRecordingPause = () => {
-    setRecordingError(null);
     try {
       if (recording.state === 'paused') {
         recordingEngine.resume();
@@ -264,7 +269,7 @@ function App() {
         recordingEngine.pause();
       }
     } catch (error) {
-      setRecordingError(getRecordingErrorMessage(error));
+      reportRecordingError(error);
     }
   };
 
@@ -315,9 +320,8 @@ function App() {
     };
   }, []);
 
-  const recordingErrorMessage = recordingError ?? recording.error?.message ?? null;
   const sessionStatus = {
-    idle: screen.stream ? 'Ready to record' : 'On this device',
+    idle: screen.stream ? 'Ready to record' : null,
     recording: 'Recording',
     paused: 'Paused',
     finalizing: 'Saving recording',
@@ -327,9 +331,18 @@ function App() {
 
   return (
     <>
+      <AnimatedToastStack toasts={toasts} onDismiss={dismissToast} onPause={pause} onResume={resume} fixed />
       <header className="studio-header">
-        <span className="studio-brand"><i aria-hidden="true" />Screen Recorder</span>
-        <p className="session-status" data-state={recording.state} role="status">{sessionStatus}</p>
+        <span className="studio-brand">
+          <img src={`${import.meta.env.BASE_URL}recorder.svg`} alt="" width={32} height={32} />
+          ScreenPulse
+        </span>
+        <div className="studio-header-actions">
+          {sessionStatus && <p className="session-status" data-state={recording.state} role="status">{sessionStatus}</p>}
+          <ThemeToggle variant="circle-blur" start="top-right"
+            className="size-9 rounded-md border border-border bg-background hover:bg-accent"
+            iconClassName="size-4" />
+        </div>
       </header>
 
       <main className="studio">
@@ -344,7 +357,8 @@ function App() {
                 <div className="preview">
                   {camera.stream || background.background.kind !== 'none' ? (
                     <CompositePreview key={`${screen.stream?.id ?? ''}/${camera.stream?.id ?? ''}`} screenStream={screen.stream}
-                      cameraStream={camera.stream} layout={webcamLayout} background={background} />
+                      cameraStream={camera.stream} layoutStore={webcamLayout} background={background} throttled={isRecordingActive}
+                      layoutEditable={!preparingRecording && !isRecordingBusy} />
                   ) : screen.stream ? <ScreenPreview stream={screen.stream} /> : null}
                   {!screen.stream && (
                     <div className="preview-placeholder">
@@ -409,13 +423,11 @@ function App() {
             </div>
             {camera.state === 'requesting' && <p role="status" className="stage-feedback">Waiting for camera permission.</p>}
             {microphone.state === 'requesting' && <p role="status" className="stage-feedback">Waiting for microphone permission.</p>}
-            {cameraError && <p role="alert" className="capture-error">{cameraError}</p>}
-            {microphoneError && <p role="alert" className="capture-error">{microphoneError}</p>}
             {cameraPermission === 'denied' && (
               <p className="stage-feedback">Allow camera access in your browser settings.</p>
             )}
             {!support.camera && <p className="stage-feedback">Camera and microphone are unavailable in this browser.</p>}
-            {microphone.stream && <MicrophoneLevel key={microphone.stream.id} stream={microphone.stream} />}
+            {microphone.stream && <MicrophoneLevel onError={notifyError} key={microphone.stream.id} stream={microphone.stream} />}
 
             {recording.blob && (
               <div className="finished-stage">
@@ -436,8 +448,6 @@ function App() {
             {support.secureContext && !support.screen && (
               <p className="stage-feedback">Screen sharing is unavailable in this browser.</p>
             )}
-            {screenError && <p role="alert" className="capture-error">{screenError}</p>}
-            {recordingErrorMessage && <p role="alert" className="capture-error">{recordingErrorMessage}</p>}
             {screen.requested?.audio && screen.actual && !screen.actual.hasAudio && (
               <p role="status" className="stage-feedback">
                 The browser provided no shared audio. Share again and enable audio in the picker if available.
@@ -454,15 +464,14 @@ function App() {
               </TabsList>
 
               <TabsContent value="scene" className="rail-panel">
-                <BackgroundSettings settings={background} disabled={preparingRecording || isRecordingBusy}
+                <BackgroundSettings onError={notifyError} settings={background} disabled={preparingRecording || isRecordingBusy}
                   images={backgroundImages} onImagesChange={applyBackgroundImages}
                   onChange={applyBackground} />
               </TabsContent>
 
               <TabsContent value="camera" className="rail-panel">
-                <WebcamSettings layout={webcamLayout} cameraStream={camera.stream}
-                  disabled={preparingRecording || isRecordingBusy}
-                  onChange={setWebcamLayout} />
+                <WebcamSettings layoutStore={webcamLayout} cameraStream={camera.stream}
+                  disabled={preparingRecording || isRecordingBusy} />
               </TabsContent>
 
               <TabsContent value="quality" className="rail-panel">

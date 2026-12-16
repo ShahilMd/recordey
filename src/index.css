@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist/wght-italic.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -189,6 +190,20 @@ button, input, select { font: inherit; }
 }
 
 .dark {
+  color-scheme: dark;
+  --workspace: var(--background);
+  --header: #201e2a;
+  --ink: #f2effb;
+  --ink-muted: #bdb7ce;
+  --heading-tint: #cdbdff;
+  --line: #383448;
+  --line-strong: #625970;
+  --layer: #2b273a;
+  --layer-hover: #3b3452;
+  --switch-off: #4a435b;
+  --danger-panel: #51273a;
+  --danger-ink: #ffd6e2;
+  --success-ink: #9ae3bf;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);

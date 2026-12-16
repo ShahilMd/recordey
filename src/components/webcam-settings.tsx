@@ -1,26 +1,20 @@
-import { FloatingCameraButton } from './floating-camera-button';
+import { useSyncExternalStore } from 'react';
+import type { WebcamLayoutStore } from '../core/composition/webcam-layout-store';
+import { Circle, RectangleHorizontal, Square, type LucideIcon } from "lucide-react";
 import { Button } from './motion/button/base';
 import { FluidSlider } from './motion/range-slider-fluid';
-import {
-  MorphSelect,
-  MorphSelectContent,
-  MorphSelectItem,
-  MorphSelectTrigger,
-  MorphSelectValue,
-} from './motion/select-morph';
 import { DEFAULT_WEBCAM_LAYOUT, type WebcamLayout } from '../core/composition/scene-renderer';
 
 interface WebcamSettingsProps {
-  layout: WebcamLayout;
+  layoutStore: WebcamLayoutStore;
   disabled: boolean;
   cameraStream: MediaStream | null;
-  onChange: (layout: WebcamLayout) => void;
 }
 
-const shapes: { value: WebcamLayout['shape']; label: string }[] = [
-  { value: 'circle', label: 'Circle' },
-  { value: 'square', label: 'Rounded square' },
-  { value: 'wide', label: 'Wide' },
+const shapes: { value: WebcamLayout['shape']; label: string; icon: LucideIcon }[] = [
+  { value: 'circle', label: 'Circle', icon: Circle },
+  { value: 'square', label: 'Rectangle', icon: Square },
+  { value: 'wide', label: 'Wide', icon: RectangleHorizontal },
 ];
 
 const positions: { value: WebcamLayout['position']; label: string }[] = [
@@ -30,7 +24,10 @@ const positions: { value: WebcamLayout['position']; label: string }[] = [
   { value: 'bottom-right', label: 'Bottom right' },
 ];
 
-export function WebcamSettings({ layout, disabled, cameraStream, onChange }: WebcamSettingsProps) {
+export function WebcamSettings({ layoutStore, disabled, cameraStream }: WebcamSettingsProps) {
+  const layout = useSyncExternalStore(layoutStore.subscribe, layoutStore.getSnapshot);
+  const onChange = layoutStore.setLayout;
+
   return (
     <section className="rail-section" aria-labelledby="webcam-heading">
       <div className="panel-heading">
@@ -41,41 +38,34 @@ export function WebcamSettings({ layout, disabled, cameraStream, onChange }: Web
       <fieldset className="webcam-fields" disabled={disabled}>
         <legend className="visually-hidden">Appearance in the recording</legend>
         <div className="shape-options" role="group" aria-label="Webcam shape">
-          {shapes.map(({ value, label }) => (
+          {shapes.map(({ value, label, icon: Icon }) => (
             <Button key={value} variant="ghost" aria-pressed={layout.shape === value}
               onClick={() => onChange({ ...layout, shape: value })}>
-              <i data-shape={value} aria-hidden="true" />{label}
+              <Icon aria-hidden="true" />{label}
             </Button>
           ))}
         </div>
-        <label className="webcam-field">
-          <span>Position</span>
-          <MorphSelect
-            className="webcam-select"
-            value={layout.position}
-            onValueChange={(value) =>
-              onChange({ ...layout, position: value as WebcamLayout['position'] })
-            }
-          >
-            <MorphSelectTrigger>
-              <MorphSelectValue />
-            </MorphSelectTrigger>
-            <MorphSelectContent>
-              {positions.map(({ value, label }) => (
-                <MorphSelectItem key={value} value={value}>
-                  {label}
-                </MorphSelectItem>
-              ))}
-            </MorphSelectContent>
-          </MorphSelect>
-        </label>
+        <div className="webcam-position">
+          <div className="webcam-corners" role="group" aria-label="Webcam position">
+            {positions.map(({ value, label }) => (
+              <button key={value} type="button" aria-label={label} title={label}
+                aria-pressed={!layout.offset && layout.position === value}
+                onClick={() => onChange({ ...layout, position: value, offset: undefined })} />
+            ))}
+          </div>
+          <div>
+            <span>Position</span>
+            <p>{layout.offset ? 'Custom' : positions.find(({ value }) => value === layout.position)?.label}</p>
+            {cameraStream && !disabled && <span>Drag the webcam in the preview.</span>}
+          </div>
+        </div>
         <FluidSlider
           className="bg-[var(--layer-hover)]"
           label="Size"
           aria-label="Webcam size"
           min={12}
           max={38}
-          sound
+          immediate
           value={layout.size}
           disabled={disabled}
           onValueChange={(size) => onChange({ ...layout, size })}
@@ -86,9 +76,7 @@ export function WebcamSettings({ layout, disabled, cameraStream, onChange }: Web
             onChange={(event) => onChange({ ...layout, label: event.target.value })} />
         </label>
       </fieldset>
-      {cameraStream && (
-        <FloatingCameraButton key={cameraStream.id} cameraStream={cameraStream} />
-      )}
+
     </section>
   );
 }

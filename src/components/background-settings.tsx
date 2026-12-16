@@ -21,6 +21,7 @@ import { FluidSlider } from './motion/range-slider-fluid';
 
 interface BackgroundSettingsProps {
   settings: Settings;
+  onError: (message: string) => void;
   disabled: boolean;
   /** Uploaded backgrounds, newest first, as they were persisted. */
   images: readonly StoredBackground[];
@@ -74,9 +75,9 @@ export function BackgroundSettings({
   images,
   onChange,
   onImagesChange,
+  onError,
 }: BackgroundSettingsProps) {
   const { background, blur, screenSize } = settings;
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryBusyId, setLibraryBusyId] = useState<string | null>(null);
@@ -92,14 +93,12 @@ export function BackgroundSettings({
 
   const select = (choice: SceneBackground) => {
     requestId.current += 1;
-    setUploadError(null);
     onChange({ ...settings, background: choice });
   };
 
   /** Decode a stored entry, then make it the background. */
   const selectStored = async (stored: StoredBackground) => {
     const id = ++requestId.current;
-    setUploadError(null);
 
     try {
       const image = await decodeBackground(stored);
@@ -112,7 +111,7 @@ export function BackgroundSettings({
       });
     } catch {
       if (id === requestId.current) {
-        setUploadError('Could not open this background. Upload it again if the file is gone.');
+        onError('Could not open this background. Upload it again if the file is gone.');
       }
     }
   };
@@ -120,7 +119,6 @@ export function BackgroundSettings({
   /** Decode a built-in library image, then make it the background. */
   const applyLibraryImage = async (image: BackgroundLibraryImage) => {
     const id = ++requestId.current;
-    setUploadError(null);
     setLibraryBusyId(image.id);
 
     try {
@@ -140,7 +138,7 @@ export function BackgroundSettings({
       setLibraryOpen(false);
     } catch {
       if (id === requestId.current) {
-        setUploadError('Could not open this background image.');
+        onError('Could not open this background image.');
       }
     } finally {
       if (id === requestId.current) setLibraryBusyId(null);
@@ -149,7 +147,6 @@ export function BackgroundSettings({
 
   const upload = async (file: File) => {
     const id = ++requestId.current;
-    setUploadError(null);
     setUploading(true);
 
     try {
@@ -174,11 +171,11 @@ export function BackgroundSettings({
       });
 
       if (!saved) {
-        setUploadError('Browser storage is full, so this background is only kept until you reload.');
+        onError('Browser storage is full, so this background is only kept until you reload.');
       }
     } catch {
       if (id === requestId.current) {
-        setUploadError('Could not read this image. Choose a PNG, JPEG, or WebP file.');
+        onError('Could not read this image. Choose a PNG, JPEG, or WebP file.');
       }
     } finally {
       if (id === requestId.current) setUploading(false);
@@ -193,7 +190,7 @@ export function BackgroundSettings({
     );
 
     if (!saved) {
-      setUploadError('Browser storage could not be updated. This background may return next time.');
+      onError('Browser storage could not be updated. This background may return next time.');
     }
 
     if (current.settings.background.kind === 'image' && current.settings.background.id === stored.id) {
@@ -214,7 +211,6 @@ export function BackgroundSettings({
           className="library-trigger"
           disabled={disabled}
           onClick={() => {
-            setUploadError(null);
             setLibraryOpen(true);
           }}
         >
@@ -294,7 +290,6 @@ export function BackgroundSettings({
             Saved in this browser · up to {MAX_BACKGROUNDS} images
           </p>
         )}
-        {uploadError && <p className="capture-error" role="alert">{uploadError}</p>}
         {background.kind === 'image' && (
           <div className="blur-control">
             <span className="blur-control-label">
@@ -336,6 +331,7 @@ export function BackgroundSettings({
         side="right"
         ariaLabel="Background library"
         className="library-drawer"
+        backdropClassName="library-drawer-scrim"
       >
         <header className="library-drawer-header">
           <div>
@@ -350,7 +346,6 @@ export function BackgroundSettings({
           </Button>
         </header>
 
-        {uploadError && <p className="capture-error" role="alert">{uploadError}</p>}
 
         <ul className="library-grid" aria-label="Library backgrounds">
           {BACKGROUND_LIBRARY.map((image) => {

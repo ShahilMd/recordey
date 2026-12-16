@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from './motion/button/base';
 
 interface FloatingCameraButtonProps {
+  onError: (message: string) => void;
   cameraStream: MediaStream;
 }
 
-export function FloatingCameraButton({ cameraStream }: FloatingCameraButtonProps) {
+export function FloatingCameraButton({ cameraStream, onError }: FloatingCameraButtonProps) {
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const [floating, setFloating] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const canFloat =
     typeof document !== 'undefined' &&
     document.pictureInPictureEnabled &&
@@ -40,14 +40,13 @@ export function FloatingCameraButton({ cameraStream }: FloatingCameraButtonProps
     const video = cameraVideoRef.current;
     if (!video || !canFloat || pending) return;
 
-    setError(null);
     setPending(true);
     try {
       if (document.pictureInPictureElement === video) {
         await document.exitPictureInPicture();
       } else {
         if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
-          setError('Wait for the camera preview to load and try again.');
+          onError('Wait for the camera preview to load and try again.');
           return;
         }
 
@@ -59,7 +58,7 @@ export function FloatingCameraButton({ cameraStream }: FloatingCameraButtonProps
       }
     } catch {
       if (video.srcObject === cameraStream) {
-        setError('Could not change the floating camera preview. Try again from this tab.');
+        onError('Could not change the floating camera preview. Try again from this tab.');
       }
     } finally {
       setPending(false);
@@ -79,7 +78,6 @@ export function FloatingCameraButton({ cameraStream }: FloatingCameraButtonProps
           <rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="9" height="8" rx="1.5" />
         </svg>
       </Button>
-      {error && <p className="capture-error" role="alert">{error}</p>}
     </div>
   );
 }

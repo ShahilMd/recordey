@@ -16,7 +16,7 @@ export async function startRecordingCompositor(
   }
 
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
   if (!context || typeof canvas.captureStream !== 'function') {
     throw new RecordingError('unsupported', 'This browser cannot record the composed scene.');
   }

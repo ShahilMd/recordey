@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 export interface FluidSliderProps extends SliderOptions {
   /** Text shown on the left of the track. */
   label?: string;
+  immediate?: boolean;
   /** Formats the value shown on the right. */
   format?: (value: number) => string;
   /** Classes merged onto the slider track, the root element. */
@@ -32,6 +33,7 @@ export interface FluidSliderProps extends SliderOptions {
  */
 export function FluidSlider({
   label,
+  immediate = false,
   // The value arrives already snapped to the step. Rounding it again would
   // only make the label and the announcement disagree with aria-valuenow.
   format = (v) => `${v}%`,
@@ -49,7 +51,7 @@ export function FluidSlider({
     target.set(percent);
   }, [percent, target]);
   const smooth = useSpring(target, SPRING_GLIDE);
-  const pos = reduce ? target : smooth;
+  const pos = reduce || immediate ? target : smooth;
   // Reveal the fill by clipping a full-width layer rather than animating its
   // width: at 0% the clip is empty, so no hairline of a sub-pixel-wide box is
   // left behind, and the label inside is never scaled or re-laid out.
@@ -66,7 +68,7 @@ export function FluidSlider({
   return (
     <motion.div
       {...trackProps}
-      animate={reduce ? undefined : { scale: dragging ? 1.03 : 1 }}
+      animate={reduce || immediate ? undefined : { scale: dragging ? 1.03 : 1 }}
       transition={SPRING_PRESS}
       className={cn(
         "relative flex h-12 w-full touch-none overflow-hidden rounded-full bg-muted",

@@ -56,32 +56,58 @@ for (const screenSize of [null, 80, 95, 100]) {
     const drawn: Array<{ source: unknown; bounds: number[] }> = [];
     const fills: number[][] = [];
     const gradientStops: [number, string][] = [];
+    const layers: Array<{ width: number; height: number }> = [];
     let overlay: number[] = [];
+    const mainContext: Record<string, unknown> = {
+      canvas: null,
+      fillRect: (...bounds: number[]) => { fills.push(bounds); },
+      drawImage: (source: unknown, ...bounds: number[]) => { drawn.push({ source, bounds }); },
+      createLinearGradient: () => ({
+        addColorStop: (offset: number, color: string) => { gradientStops.push([offset, color]); },
+      }),
+      save: () => {},
+      restore: () => {},
+      beginPath: () => {},
+      roundRect: (...rectangle: number[]) => { overlay = rectangle; },
+      clip: () => {},
+      stroke: () => {},
+    };
+    let mainCanvasTaken = false;
     const canvas = {
       width: 0,
       height: 0,
-      getContext: () => ({
-        canvas,
-        fillRect: (...bounds: number[]) => { fills.push(bounds); },
-        drawImage: (source: unknown, ...bounds: number[]) => { drawn.push({ source, bounds }); },
-        createLinearGradient: () => ({
-          addColorStop: (offset: number, color: string) => { gradientStops.push([offset, color]); },
-        }),
-        save: () => {},
-        restore: () => {},
-        beginPath: () => {},
-        roundRect: (...rectangle: number[]) => { overlay = rectangle; },
-        clip: () => {},
-        stroke: () => {},
-      }),
+      getContext: () => mainContext,
       captureStream: (fps: number) => {
         assert.equal(fps, 25);
         return new Stream([composed]);
       },
     };
+    mainContext.canvas = canvas;
     const document = {
       createElement: (tag: string) => {
-        if (tag === 'canvas') return canvas;
+        if (tag === 'canvas') {
+          if (!mainCanvasTaken) {
+            mainCanvasTaken = true;
+            return canvas;
+          }
+          // The static background layer is painted into its own offscreen canvas.
+          const layer = {
+            width: 0,
+            height: 0,
+            getContext: () => ({
+              canvas: layer,
+              fillRect: (...bounds: number[]) => { fills.push(bounds); },
+              drawImage: () => {},
+              createLinearGradient: () => ({
+                addColorStop: (offset: number, color: string) => { gradientStops.push([offset, color]); },
+              }),
+              save: () => {},
+              restore: () => {},
+            }),
+          };
+          layers.push(layer);
+          return layer;
+        }
         const video = {
           srcObject: null,
           readyState: 2,
@@ -113,10 +139,11 @@ for (const screenSize of [null, 80, 95, 100]) {
     );
     try {
       assert.deepEqual(input.stream.getTracks(), [composed, shared]);
-      assert.deepEqual(drawn.map(({ source }) => source), sources);
+      assert.equal(drawn[0].source, layers[0]);
+      assert.deepEqual(drawn.slice(1).map(({ source }) => source), sources);
       assert.equal(canvas.width, 1920);
       assert.equal(canvas.height, screenSize === null ? 1080 : 1200);
-      const screenBounds = drawn[0].bounds.map((value) => Math.round(value * 10) / 10);
+      const screenBounds = drawn[1].bounds.map((value) => Math.round(value * 10) / 10);
       if (screenSize === null) {
         assert.deepEqual(overlay, [39, 39, 480, 480, 240]);
       } else if (screenSize === 100) {

@@ -325,18 +325,36 @@ export async function restoreBackground(
 
 /**
  * Decoding is not free and the gallery is clicked repeatedly, so the element is
- * kept per id. Re-encoding gives every upload a fresh id, so a stale entry can
- * only ever be an unreferenced image.
+ * kept per id. Every entry holds megabytes of decoded pixels, though, so only
+ * the most recently used handful stay cached: the active background is still
+ * referenced by React state and stays alive after leaving this cache.
  */
+export const MAX_DECODED_BACKGROUNDS = 3;
+
 const decoded = new Map<string, Promise<HTMLImageElement>>();
 
 function decodeCached(key: string, src: string): Promise<HTMLImageElement> {
-  let pending = decoded.get(key);
+  const existing = decoded.get(key);
 
-  if (!pending) {
-    pending = loadImage(src);
-    pending.catch(() => decoded.delete(key));
-    decoded.set(key, pending);
+  if (existing) {
+    // Refresh recency: Map iterates in insertion order, so the first key is
+    // the least recently used.
+    decoded.delete(key);
+    decoded.set(key, existing);
+    return existing;
+  }
+
+  const pending = loadImage(src);
+
+  pending.catch(() => {
+    if (decoded.get(key) === pending) decoded.delete(key);
+  });
+  decoded.set(key, pending);
+
+  while (decoded.size > MAX_DECODED_BACKGROUNDS) {
+    const oldest = decoded.keys().next().value;
+    if (oldest === undefined) break;
+    decoded.delete(oldest);
   }
 
   return pending;

@@ -9,32 +9,21 @@
   border-bottom: 1px solid var(--line);
 }
 
+.dark .studio-header {
+  background: var(--background);
+}
+
 .studio-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -.035em;
+  gap: 8px;
+  font-family: Manrope, var(--sans);
+  font-weight: 600;
+  /* font-style: italic; */
 }
 
-.studio-brand i {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
+.studio-brand img {
   flex: none;
-  border-radius: 8px;
-  background: var(--brand);
-  color: var(--brand-ink);
-}
-
-.studio-brand i::after {
-  content: '';
-  width: 13px;
-  height: 13px;
-  border: 2px solid currentColor;
-  border-radius: 50%;
 }
 
 .session-status {
@@ -434,7 +423,14 @@ button:disabled, select:disabled, fieldset:disabled, input:disabled {
   font-size: 13px;
 }
 .webcam-fields { display: grid; gap: 12px; min-width: 0; padding: 0; margin: 0; border: 0; }
-.shape-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.shape-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--layer);
+}
 .shape-options button {
   display: grid;
   justify-items: center;
@@ -442,18 +438,15 @@ button:disabled, select:disabled, fieldset:disabled, input:disabled {
   gap: 5px;
   min-height: 61px;
   padding: 4px 3px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   color: var(--ink);
-  background: var(--workspace);
+  background: transparent;
   font-size: 12px;
   cursor: pointer;
 }
-.shape-options button[aria-pressed='true'] { border-color: var(--brand); background: var(--layer-hover); }
-.shape-options i { width: 15px; height: 15px; background: var(--brand); }
-.shape-options i[data-shape='circle'] { border-radius: 50%; }
-.shape-options i[data-shape='square'] { border-radius: 4px; }
-.shape-options i[data-shape='wide'] { width: 21px; border-radius: 3px; }
+.shape-options button[aria-pressed='true'] { border-color: var(--line); background: var(--header); }
+.shape-options svg { width: 18px; height: 18px; color: var(--heading-tint); }
 
 .webcam-field { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 13px; }
 .webcam-field > span { flex: 0 0 70px; }
@@ -468,7 +461,6 @@ button:disabled, select:disabled, fieldset:disabled, input:disabled {
 }
 .mic-test meter { accent-color: var(--brand); }/* The select is now a component, so it needs to be told to take the leftover
    width the native control used to fill on its own. */
-.webcam-select { flex: 1 1 0; min-width: 0; }
 
 /* The slider needs vertical room for its bubble, so it gets a block of its own
    instead of sharing the 38px label row the other fields use. */
@@ -643,6 +635,14 @@ button:disabled, select:disabled, fieldset:disabled, input:disabled {
 /* beUI Drawer panel for the background library: fixed to the right edge,
    full height, with its own scroll region. Width leaves room for four
    thumbnails per row. */
+/* A full-viewport backdrop blur has to be recomputed while the panel slides
+   over it. A slightly darker solid scrim looks the same and stays on the GPU
+   without per-frame blur work. */
+.library-drawer-scrim {
+  background: rgb(32 34 55 / 0.48);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .library-drawer {
   width: min(460px, 100vw);
   max-width: 100vw;
@@ -681,7 +681,13 @@ button:disabled, select:disabled, fieldset:disabled, input:disabled {
   overscroll-behavior: contain;
   list-style: none;
 }
-.library-grid li { min-width: 0; }
+.library-grid li {
+  min-width: 0;
+  /* Offscreen rows skip layout and paint while the drawer scrolls; the
+     intrinsic size is the measured card height so the scrollbar stays stable. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+}
 .library-item {
   display: grid;
   gap: 6px;
@@ -735,3 +741,60 @@ button:disabled, select:disabled, fieldset:disabled, input:disabled {
   border-radius: 6px;
   background: var(--video);
 }
+
+.studio-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.webcam-position {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.webcam-position p {
+  margin-block: 3px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.webcam-corners {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, 36px);
+  gap: 8px 24px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--layer);
+}
+
+.webcam-corners button {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.webcam-corners button:hover:not(:disabled) { background: var(--layer-hover); }
+
+.webcam-corners button::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.webcam-corners button[aria-pressed='true']::after {
+  width: 16px;
+  height: 16px;
+  background: var(--brand);
+}
+
+.compositePreview[data-webcam-draggable='true'] { touch-action: none; }
