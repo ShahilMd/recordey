@@ -318,10 +318,19 @@ export function drawSceneFrame(
     if (roundCorners) context.restore();
   }
 
-  if (!camera || !hasFrame(camera)) return;
+  if (camera) drawWebcamOverlay(context, camera, layout);
+}
+
+export function drawWebcamOverlay(
+  context: CanvasRenderingContext2D,
+  camera: HTMLVideoElement,
+  layout: WebcamLayout,
+): boolean {
+  if (!hasFrame(camera)) return false;
+  const { width, height } = context.canvas;
 
   const { x, y, overlayWidth, overlayHeight } = getWebcamBounds(width, height, layout);
-  if (overlayWidth <= 0) return;
+  if (overlayWidth <= 0) return false;
   const radius = layout.shape === 'circle' ? overlayWidth / 2 : overlayHeight * 0.17;
 
   // Crop from the center of the camera frame to fill the overlay without stretching.
@@ -349,7 +358,7 @@ export function drawSceneFrame(
   context.stroke();
 
   const label = layout.label.trim();
-  if (!label) return;
+  if (!label) return true;
 
   const fontSize = Math.max(10, Math.round(overlayWidth * 0.08));
   const labelHeight = Math.round(fontSize * 1.6);
@@ -376,4 +385,5 @@ export function drawSceneFrame(
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.fillText(label, x + overlayWidth / 2, labelY + labelHeight / 2, labelWidth - fontSize * 0.5);
+  return true;
 }

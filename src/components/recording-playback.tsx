@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { recordingExtension } from '../core/recording/recording.mime';
-import { ButtonLink } from './motion/button/base';
+import { DownloadButton } from './motion/download-button';
 
 interface RecordingPlaybackProps {
   blob: Blob;
@@ -30,6 +30,7 @@ export function RecordingPlayback({ blob, mimeType }: RecordingPlaybackProps) {
     return () => {
       URL.revokeObjectURL(objectUrl);
       video?.removeAttribute('src');
+      link?.removeAttribute('href');
     };
   }, [blob]);
 
@@ -38,9 +39,15 @@ export function RecordingPlayback({ blob, mimeType }: RecordingPlaybackProps) {
   return (
     <div className="recording-result">
       <video ref={videoRef} className="recording-playback" aria-label="Recorded video" controls playsInline />
-      <ButtonLink ref={linkRef} variant="ghost" className="recording-download" download={fileName}>
-        Download recording
-      </ButtonLink>
+      <a ref={linkRef} hidden download={fileName} />
+      <DownloadButton
+        labels={{ download: 'Download recording', downloaded: 'Download started' }}
+        onDownload={() => {
+          const link = linkRef.current;
+          if (!link?.hasAttribute('href')) throw new Error('Recording download is not ready.');
+          link.click();
+        }}
+      />
     </div>
   );
 }

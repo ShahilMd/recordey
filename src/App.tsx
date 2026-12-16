@@ -1,11 +1,11 @@
 import { AnimatedToastStack, useAnimatedToastStack } from './components/motion/animated-toast-stack';
 import { ThemeToggle } from './components/motion/theme-toggle';
-import { useCallback, useEffect, useRef, useSyncExternalStore, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useSyncExternalStore, useState, type Ref } from 'react';
 import './App.css';
 import { CaptureSettings } from './components/capture-settings';
 import { BackgroundSettings } from './components/background-settings';
 import { CompositePreview } from './components/composite-preview';
-import { MicrophoneLevel } from './components/microphone-level';
+import { useMicrophoneActivity } from './components/use-microphone-activity';
 import { Button } from './components/motion/button/base';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/motion/tabs';
 import { WebcamSettings } from './components/webcam-settings';
@@ -20,8 +20,6 @@ import {
   type StoredBackground,
 } from './core/composition/background-library';
 import { MicrophoneCaptureManager } from './core/capture/microphone/microphone-capture.manager';
-import { RecordingPlayback } from './components/recording-playback';
-import { ScreenPreview } from './components/screen-preview';
 import { CameraCaptureManager } from './core/capture/camera/camera-capture.manager';
 import { getCaptureErrorMessage, isCancellation } from './core/capture/capture.errors';
 import type { RecordingDiagnostics } from './core/composition/recording-performance';
@@ -36,6 +34,11 @@ import { ScreenCaptureManager } from './core/capture/screen/screen-capture.manag
 import { RecordingEngine } from './core/recording/recording.engine';
 import { getRecordingErrorMessage } from './core/recording/recording.errors';
 import { prepareRecordingInput } from './core/recording/recording.input';
+
+const RecordingPlayback = lazy(async () => {
+  const { RecordingPlayback } = await import('./components/recording-playback');
+  return { default: RecordingPlayback };
+});
 
 const formatConfig = (config: ScreenCaptureConfig | null): string =>
   config
@@ -64,11 +67,21 @@ const studioIcons = {
   audio: <><path d="M3 9h4l5-4v14l-5-4H3Zm13 0a4 4 0 0 1 0 6m2.5-9a8 8 0 0 1 0 12" /></>,
 };
 
-function StudioIcon({ name, off = false }: { name: keyof typeof studioIcons; off?: boolean }) {
+function StudioIcon({ name, off = false, wavesRef }: {
+  name: keyof typeof studioIcons;
+  off?: boolean;
+  wavesRef?: Ref<SVGGElement>;
+}) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       {studioIcons[name]}
+      {wavesRef && (
+        <g ref={wavesRef} className="microphone-waves">
+          <path d="M6 5a5 5 0 0 0 0 6m12-6a5 5 0 0 1 0 6" />
+          <path d="M3 3a8 8 0 0 0 0 10m18-10a8 8 0 0 1 0 10" />
+        </g>
+      )}
       {off && <path d="M3 3 21 21" />}
     </svg>
   );
@@ -84,6 +97,7 @@ function App() {
   const screen = useSyncExternalStore(screenManager.subscribe, screenManager.getSnapshot);
   const camera = useSyncExternalStore(cameraManager.subscribe, cameraManager.getSnapshot);
   const microphone = useSyncExternalStore(microphoneManager.subscribe, microphoneManager.getSnapshot);
+  const micActivity = useMicrophoneActivity(microphone.stream);
   const devices = useSyncExternalStore(deviceManager.subscribe, deviceManager.getSnapshot);
   const recording = useSyncExternalStore(
     recordingEngine.subscribe,
@@ -214,12 +228,15 @@ function App() {
   const handleToggleMicrophone = async () => {
     if (microphone.state !== 'idle') {
       microphoneManager.stopCapture();
+      micActivity.stop();
       return;
     }
 
+    const releaseActivity = micActivity.prepare();
     try {
       await microphoneManager.startCapture();
     } catch (error) {
+      releaseActivity?.();
       if (!isCancellation(error)) notifyError(getCaptureErrorMessage(error));
     }
   };
@@ -375,11 +392,9 @@ function App() {
             {!showFinishedRecording && (
               <div className="live-stage">
                 <div className="preview">
-                  {camera.stream || background.background.kind !== 'none' ? (
-                    <CompositePreview key={`${screen.stream?.id ?? ''}/${camera.stream?.id ?? ''}`} screenStream={screen.stream}
+                  <CompositePreview key={screen.stream?.id ?? 'idle'} screenStream={screen.stream}
                       cameraStream={camera.stream} layoutStore={webcamLayout} background={background} throttled={isRecordingActive}
                       layoutEditable={!preparingRecording && !isRecordingBusy} />
-                  ) : screen.stream ? <ScreenPreview stream={screen.stream} /> : null}
                   {!screen.stream && (
                     <div className="preview-placeholder">
                       <StudioIcon name="screen" />
@@ -406,7 +421,7 @@ function App() {
                   title={microphone.state === 'requesting' ? 'Cancel microphone request' : microphone.stream ? 'Turn microphone off' : 'Turn microphone on'}
                   disabled={preparingRecording || isRecordingBusy || !support.camera}
                   onClick={handleToggleMicrophone}>
-                  <StudioIcon name="microphone" off={!microphone.stream} />
+                  <StudioIcon name="microphone" off={!microphone.stream} wavesRef={micActivity.wavesRef} />
                 </Button>
               </div>
               <div className="capture-actions">
@@ -447,12 +462,13 @@ function App() {
               <p className="stage-feedback">Allow camera access in your browser settings.</p>
             )}
             {!support.camera && <p className="stage-feedback">Camera and microphone are unavailable in this browser.</p>}
-            {microphone.stream && <MicrophoneLevel onError={notifyError} key={microphone.stream.id} stream={microphone.stream} />}
 
             {recording.blob && (
               <div className="finished-stage">
                 {showFinishedRecording ? <h2>Recording ready</h2> : <h2>Recording playback</h2>}
-                <RecordingPlayback blob={recording.blob} mimeType={recording.mimeType} />
+                <Suspense fallback={<p role="status">Loading playback…</p>}>
+                  <RecordingPlayback blob={recording.blob} mimeType={recording.mimeType} />
+                </Suspense>
                 {showFinishedRecording && (
                   <Button variant="ghost" className="studio-button" onClick={handleStartCapture}
                     disabled={!support.screen || isRecordingBusy}>

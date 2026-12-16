@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
-import { createVideoSource, drawSceneFrame, getPreviewSize, getWebcamBounds, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../core/composition/scene-renderer';
+import { createVideoSource, drawSceneFrame, drawWebcamOverlay, getPreviewSize, getWebcamBounds, PREVIEW_HEIGHT, PREVIEW_WIDTH } from '../core/composition/scene-renderer';
 import type { WebcamLayout } from '../core/composition/scene-renderer';
 import type { WebcamLayoutStore } from '../core/composition/webcam-layout-store';
 import type { BackgroundSettings } from '../core/composition/scene-background';
@@ -33,17 +33,24 @@ export function CompositePreview({
     offsetY: number;
     layout?: WebcamLayout;
   } | null>(null);
+  const cameraCanvasRef = useRef<HTMLCanvasElement>(null);
+  const drawCameraRef = useRef<(() => void) | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scene = useRef({ layout, background, throttled });
   const drawNowRef = useRef<(() => void) | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    scene.current = { ...scene.current, layout, background };
+    scene.current.layout = layout;
+    drawCameraRef.current?.();
+  }, [layout]);
+
+  useEffect(() => {
+    scene.current.background = background;
     // A static shared screen produces no new video frames, so a settings
     // change has to ask for a redraw itself rather than wait for one.
     drawNowRef.current?.();
-  }, [layout, background]);
+  }, [background]);
 
   useEffect(() => {
     scene.current = { ...scene.current, throttled };
@@ -61,8 +68,7 @@ export function CompositePreview({
     }
 
     const screen = screenStream ? createVideoSource(screenStream) : null;
-    const camera = cameraStream ? createVideoSource(cameraStream) : undefined;
-    const videos = [screen, camera].filter((video): video is HTMLVideoElement => Boolean(video));
+    const videos = screen ? [screen] : [];
     let active = true;
     let frameId = 0;
     let drawTimer = 0;
@@ -85,9 +91,11 @@ export function CompositePreview({
       frameId = 0;
       const { layout: currentLayout, background: currentBackground } = scene.current;
       const { width, height } = getPreviewSize(screen, canvas.clientWidth, window.devicePixelRatio || 1);
+      const resized = canvas.width !== width || canvas.height !== height;
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
-      drawSceneFrame(context, screen, camera, drag.current?.layout ?? currentLayout, currentBackground);
+      drawSceneFrame(context, screen, undefined, currentLayout, currentBackground);
+      if (resized) drawCameraRef.current?.();
       lastDrawAt = performance.now();
     };
 
@@ -194,7 +202,63 @@ export function CompositePreview({
         video.srcObject = null;
       }
     };
-  }, [screenStream, cameraStream]);
+  }, [screenStream]);
+
+  useEffect(() => {
+    const overlay = cameraCanvasRef.current;
+    const base = canvasRef.current;
+    const context = overlay?.getContext('2d');
+    if (!cameraStream || !overlay || !base || !context) return;
+
+    const camera = createVideoSource(cameraStream);
+    let active = true;
+    let frame = 0;
+    let videoFrame = 0;
+    let lastDrawAt = -Infinity;
+
+    const draw = (now: number) => {
+      frame = 0;
+      if (camera.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      if (overlay.width !== base.width) overlay.width = base.width;
+      if (overlay.height !== base.height) overlay.height = base.height;
+
+      context.clearRect(0, 0, overlay.width, overlay.height);
+      if (drawWebcamOverlay(context, camera, drag.current?.layout ?? scene.current.layout)) {
+        overlay.dataset.visible = 'true';
+        lastDrawAt = now;
+      }
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    drawCameraRef.current = schedule;
+
+    const observeFrames = typeof camera.requestVideoFrameCallback === 'function';
+    const watch = (now: number) => {
+      if (!active) return;
+      if (!scene.current.throttled || now - lastDrawAt >= 1000 / THROTTLED_FPS) schedule();
+      videoFrame = observeFrames ? camera.requestVideoFrameCallback(watch) : requestAnimationFrame(watch);
+    };
+    void camera.play().then(() => {
+      if (active) watch(performance.now());
+    }).catch(() => {});
+
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      if (observeFrames) camera.cancelVideoFrameCallback(videoFrame);
+      else cancelAnimationFrame(videoFrame);
+      drawCameraRef.current = null;
+      drag.current = null;
+      base.style.cursor = '';
+      overlay.dataset.visible = 'false';
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        context.clearRect(0, 0, overlay.width, overlay.height);
+      }
+      camera.pause();
+      camera.srcObject = null;
+    };
+  }, [cameraStream]);
 
   const canDrag = Boolean(cameraStream && layoutEditable);
 
@@ -229,7 +293,7 @@ export function CompositePreview({
         y: travelY > 0 ? clamp((y - activeDrag.offsetY) / travelY) : 0,
       },
     };
-    drawNowRef.current?.();
+    drawCameraRef.current?.();
   };
 
   if (failed) {
@@ -237,6 +301,7 @@ export function CompositePreview({
   }
 
   return (
+    <>
     <canvas
       ref={canvasRef}
       width={PREVIEW_WIDTH}
@@ -259,5 +324,13 @@ export function CompositePreview({
       role="img"
       aria-label="Recording scene preview"
     />
+    <canvas ref={cameraCanvasRef} className="webcam-preview-layer" aria-hidden="true"
+      onTransitionEnd={(event) => {
+        const canvas = event.currentTarget;
+        if (event.propertyName === 'opacity' && canvas.dataset.visible === 'false') {
+          canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }} />
+    </>
   );
 }
