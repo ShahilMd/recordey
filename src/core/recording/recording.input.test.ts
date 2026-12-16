@@ -4,9 +4,8 @@ import {
   FakeStream,
   FakeTrack,
   asStream,
-  installMediaDevices,
-  restoreNavigator,
 } from '../capture/capture.test-utils.ts';
+import { BACKGROUND_PRESETS } from '../composition/scene-background.ts';
 import { prepareRecordingInput } from './recording.input.ts';
 
 class Track extends FakeTrack {
@@ -33,7 +32,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  restoreNavigator();
   if (streamDescriptor) Object.defineProperty(globalThis, 'MediaStream', streamDescriptor);
   else Reflect.deleteProperty(globalThis, 'MediaStream');
   if (audioDescriptor) Object.defineProperty(globalThis, 'AudioContext', audioDescriptor);
@@ -42,24 +40,115 @@ afterEach(() => {
 
 test('shared audio is forwarded unchanged when microphone is off', async () => {
   const screen = asStream(new Stream([new Track('video'), new Track('audio')]));
-  const input = await prepareRecordingInput(screen, false);
+  const input = await prepareRecordingInput(screen, null);
   assert.equal(input.stream, screen);
 });
 
-test('microphone-only audio works without activating a camera', async () => {
+for (const screenSize of [null, 80, 95, 100]) {
+  const mode = screenSize === null ? 'camera' : `${screenSize}% background`;
+  test(`${mode} composition replaces screen video and keeps shared audio`, async (t) => {
+    const screen = new Track('video');
+    const camera = new Track('video');
+    const shared = new Track('audio');
+    const composed = new Track('video');
+    screen.settings = { frameRate: 25 };
+    const sources: Array<{ srcObject: MediaStream | null }> = [];
+    const drawn: Array<{ source: unknown; bounds: number[] }> = [];
+    const fills: number[][] = [];
+    const gradientStops: [number, string][] = [];
+    let overlay: number[] = [];
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        canvas,
+        fillRect: (...bounds: number[]) => { fills.push(bounds); },
+        drawImage: (source: unknown, ...bounds: number[]) => { drawn.push({ source, bounds }); },
+        createLinearGradient: () => ({
+          addColorStop: (offset: number, color: string) => { gradientStops.push([offset, color]); },
+        }),
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        roundRect: (...rectangle: number[]) => { overlay = rectangle; },
+        clip: () => {},
+        stroke: () => {},
+      }),
+      captureStream: (fps: number) => {
+        assert.equal(fps, 25);
+        return new Stream([composed]);
+      },
+    };
+    const document = {
+      createElement: (tag: string) => {
+        if (tag === 'canvas') return canvas;
+        const video = {
+          srcObject: null,
+          readyState: 2,
+          videoWidth: 1920,
+          videoHeight: screenSize === null ? 1080 : 1200,
+          play: async () => {},
+          pause: () => {},
+        };
+        sources.push(video);
+        return video;
+      },
+    };
+    Object.defineProperty(globalThis, 'document', { value: document, configurable: true });
+    Object.defineProperty(globalThis, 'HTMLMediaElement', {
+      value: { HAVE_CURRENT_DATA: 2 },
+      configurable: true,
+    });
+    t.after(() => {
+      Reflect.deleteProperty(globalThis, 'document');
+      Reflect.deleteProperty(globalThis, 'HTMLMediaElement');
+    });
+
+    const input = await prepareRecordingInput(
+      asStream(new Stream([screen, shared])),
+      null,
+      screenSize === null ? asStream(new Stream([camera])) : null,
+      { shape: 'circle', position: 'top-left', size: 25, label: '' },
+      screenSize === null ? undefined : { background: { kind: 'gradient', preset: BACKGROUND_PRESETS[0] }, screenSize, blur: 0 },
+    );
+    try {
+      assert.deepEqual(input.stream.getTracks(), [composed, shared]);
+      assert.deepEqual(drawn.map(({ source }) => source), sources);
+      assert.equal(canvas.width, 1920);
+      assert.equal(canvas.height, screenSize === null ? 1080 : 1200);
+      const screenBounds = drawn[0].bounds.map((value) => Math.round(value * 10) / 10);
+      if (screenSize === null) {
+        assert.deepEqual(overlay, [39, 39, 480, 480, 240]);
+      } else if (screenSize === 100) {
+        assert.deepEqual(screenBounds, [0, 0, 1920, 1200]);
+        assert.deepEqual(gradientStops, []);
+        assert.deepEqual(fills, [[0, 0, 1920, 1200]]);
+        assert.deepEqual(overlay, []);
+      } else {
+        assert.deepEqual(gradientStops, [[0, BACKGROUND_PRESETS[0].from], [1, BACKGROUND_PRESETS[0].to]]);
+        assert.deepEqual(fills, [[0, 0, 1920, 1200]]);
+        assert.deepEqual(screenBounds, screenSize === 95 ? [48, 30, 1824, 1140] : [192, 120, 1536, 960]);
+      }
+    } finally {
+      input.release();
+    }
+    input.release();
+    assert.equal(composed.stopCalls, 1);
+    assert.equal(screen.stopCalls, 0);
+    assert.equal(camera.stopCalls, 0);
+    assert.equal(shared.stopCalls, 0);
+    assert.ok(sources.every((source) => source.srcObject === null));
+  });
+}
+
+test('a separately acquired microphone supplies audio and stays active when recording releases it', async () => {
   const video = new Track('video');
   const mic = new Track('audio');
-  installMediaDevices({
-    getUserMedia: async (options) => {
-      assert.deepEqual(options, { audio: true, video: false });
-      return asStream(new Stream([mic]));
-    },
-  });
-  const input = await prepareRecordingInput(asStream(new Stream([video])), true);
+  const input = await prepareRecordingInput(asStream(new Stream([video])), asStream(new Stream([mic])));
   assert.deepEqual(input.stream.getTracks(), [video, mic]);
   input.release();
   input.release();
-  assert.equal(mic.stopCalls, 1);
+  assert.equal(mic.stopCalls, 0);
   assert.equal(video.stopCalls, 0);
 });
 
@@ -84,13 +173,12 @@ test('shared and microphone audio feed one recording track', async () => {
     value: AudioContextMock,
     configurable: true,
   });
-  installMediaDevices({ getUserMedia: async () => asStream(new Stream([mic])) });
 
-  const input = await prepareRecordingInput(asStream(new Stream([video, shared])), true);
+  const input = await prepareRecordingInput(asStream(new Stream([video, shared])), asStream(new Stream([mic])));
   assert.deepEqual(connectedTracks, [shared, mic]);
   assert.deepEqual(input.stream.getTracks(), [video, mixed]);
   input.release();
-  assert.equal(mic.stopCalls, 1);
+  assert.equal(mic.stopCalls, 0);
   assert.equal(mixed.stopCalls, 1);
   assert.equal(shared.stopCalls, 0);
   assert.equal(video.stopCalls, 0);

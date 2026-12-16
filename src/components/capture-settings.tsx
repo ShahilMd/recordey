@@ -5,60 +5,71 @@ import {
 } from '../core/capture/capture.presets';
 import type { ScreenCaptureConfig } from '../core/capture/capture.types';
 import type { CameraDevice } from '../core/capture/devices/camera-device.manager';
+import {
+  MorphSelect,
+  MorphSelectContent,
+  MorphSelectItem,
+  MorphSelectTrigger,
+  MorphSelectValue,
+} from './motion/select-morph';
 
 interface VideoSettingsFieldsProps {
-  idPrefix: string;
   config: ScreenCaptureConfig;
   onChange: (config: ScreenCaptureConfig) => void;
 }
 
-function VideoSettingsFields({
-  idPrefix,
-  config,
-  onChange,
-}: VideoSettingsFieldsProps) {
+// Every value crossing a listbox is a string; the casts below put it back into
+// the union the config actually holds.
+function VideoSettingsFields({ config, onChange }: VideoSettingsFieldsProps) {
   return (
     <>
       <label>
         Resolution
-        <select
-          id={`${idPrefix}-resolution`}
+        <MorphSelect
           value={config.resolution}
-          onChange={(event) =>
-            onChange({
-              ...config,
-              resolution: event.target.value as ScreenCaptureConfig['resolution'],
-            })
+          onValueChange={(value) =>
+            onChange({ ...config, resolution: value as ScreenCaptureConfig['resolution'] })
           }
         >
-          {RESOLUTION_OPTIONS.map((preset) => (
-            <option key={preset} value={preset}>
-              {RESOLUTION_LABELS[preset]}
-            </option>
-          ))}
-        </select>
+          <MorphSelectTrigger>
+            <MorphSelectValue />
+          </MorphSelectTrigger>
+          <MorphSelectContent>
+            {RESOLUTION_OPTIONS.map((preset) => (
+              <MorphSelectItem key={preset} value={preset}>
+                {RESOLUTION_LABELS[preset]}
+              </MorphSelectItem>
+            ))}
+          </MorphSelectContent>
+        </MorphSelect>
       </label>
 
       <label>
         Frame rate
-        <select
-          id={`${idPrefix}-frame-rate`}
-          value={config.frameRate}
-          onChange={(event) =>
+        <MorphSelect
+          value={String(config.frameRate)}
+          onValueChange={(value) =>
             onChange({
               ...config,
-              frameRate: Number(event.target.value) as ScreenCaptureConfig['frameRate'],
+              frameRate: Number(value) as ScreenCaptureConfig['frameRate'],
             })
           }
         >
-          {FRAME_RATE_OPTIONS.map((rate) => (
-            <option key={rate} value={rate}>
-              {rate} FPS
-            </option>
-          ))}
-        </select>
+          <MorphSelectTrigger>
+            <MorphSelectValue />
+          </MorphSelectTrigger>
+          <MorphSelectContent>
+            {FRAME_RATE_OPTIONS.map((rate) => (
+              // The trigger's label is registered from the item's text, and
+              // only a single string is used - `{rate} FPS` is an array, so the
+              // trigger would fall back to showing the bare number.
+              <MorphSelectItem key={rate} value={String(rate)}>
+                {`${rate} FPS`}
+              </MorphSelectItem>
+            ))}
+          </MorphSelectContent>
+        </MorphSelect>
       </label>
-
     </>
   );
 }
@@ -87,53 +98,39 @@ export function CaptureSettings({
   onSelectDevice,
 }: CaptureSettingsProps) {
   return (
-    <section className="capture-settings" aria-label="Capture settings">
+    <div className="capture-settings">
       <fieldset disabled={screenDisabled}>
         <legend>Screen</legend>
-        <VideoSettingsFields
-          idPrefix="screen"
-          config={screenConfig}
-          onChange={onScreenConfigChange}
-        />
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={screenConfig.audio}
-            onChange={(event) =>
-              onScreenConfigChange({ ...screenConfig, audio: event.target.checked })
-            }
-          />
-          Request shared audio
-        </label>
+        <VideoSettingsFields config={screenConfig} onChange={onScreenConfigChange} />
       </fieldset>
 
       <fieldset disabled={cameraDisabled}>
         <legend>Camera</legend>
-        <VideoSettingsFields
-          idPrefix="camera"
-          config={cameraConfig}
-          onChange={onCameraConfigChange}
-        />
+        <VideoSettingsFields config={cameraConfig} onChange={onCameraConfigChange} />
 
-        <label>
+        <label className="full-width">
           Camera device
-          <select
-            id="camera-device"
+          <MorphSelect
             value={selectedDeviceId ?? ''}
             disabled={devices.length === 0}
-            onChange={(event) => onSelectDevice(event.target.value || null)}
+            onValueChange={(value) => onSelectDevice(value || null)}
           >
-            <option value="">Browser default</option>
-            {devices.map((device) => (
-              <option key={device.deviceId} value={device.deviceId}>
-                {device.label}
-              </option>
-            ))}
-          </select>
+            <MorphSelectTrigger>
+              <MorphSelectValue placeholder="Browser default" />
+            </MorphSelectTrigger>
+            <MorphSelectContent>
+              <MorphSelectItem value="">Browser default</MorphSelectItem>
+              {devices.map((device) => (
+                <MorphSelectItem key={device.deviceId} value={device.deviceId}>
+                  {device.label}
+                </MorphSelectItem>
+              ))}
+            </MorphSelectContent>
+          </MorphSelect>
         </label>
 
         {devices.length === 0 && <p className="capture-hint">No cameras detected yet.</p>}
       </fieldset>
-    </section>
+    </div>
   );
 }

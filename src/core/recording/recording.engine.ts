@@ -1,4 +1,5 @@
 import { RecordingError } from './recording.errors.ts';
+import { videoBitrateFor } from './recording.bitrate.ts';
 import { pickRecorderMimeType } from './recording.mime.ts';
 import type {
   RecordingListener,
@@ -13,6 +14,28 @@ const IDLE_SNAPSHOT: RecordingSnapshot = {
   error: null,
 };
 
+/**
+ * What to ask the recorder for. The output size comes from the stream's own
+ * video track, which is the canvas size when a scene is composited and the
+ * captured screen size otherwise - either way it is the size that will land in
+ * the file, so it is the size the bitrate has to match.
+ */
+function recorderOptions(
+  stream: MediaStream,
+  mimeType: string | null,
+): MediaRecorderOptions | undefined {
+  const track = stream.getVideoTracks()[0];
+  const settings = typeof track?.getSettings === 'function' ? track.getSettings() : {};
+  const videoBitsPerSecond = videoBitrateFor(settings.width, settings.height, settings.frameRate);
+
+  const options: MediaRecorderOptions = {};
+
+  if (mimeType) options.mimeType = mimeType;
+  if (videoBitsPerSecond) options.videoBitsPerSecond = videoBitsPerSecond;
+
+  return Object.keys(options).length > 0 ? options : undefined;
+}
+
 interface StopDeferred {
   resolve: (blob: Blob) => void;
   reject: (error: unknown) => void;
@@ -21,10 +44,8 @@ interface StopDeferred {
 /**
  * Records a MediaStream into one file.
  *
- * The engine never owns or stops the stream's tracks: the capture manager is
- * still the owner. It only observes the video track's "ended" event so that
- * the browser's own Stop Sharing button funnels into the same finalization
- * path as the app's Stop Recording button.
+ * The capture manager owns the source tracks. The engine observes the source
+ * video ending so browser Stop Sharing finalizes even a composited recording.
  */
 export class RecordingEngine {
   private state: RecordingState = 'idle';
@@ -32,7 +53,6 @@ export class RecordingEngine {
   private mimeType: string | null = null;
   private error: RecordingError | null = null;
   private recorder: MediaRecorder | null = null;
-  private stream: MediaStream | null = null;
   private releaseInput: (() => void) | undefined;
   private chosenMimeType: string | null = null;
   private chunks: Blob[] = [];
@@ -52,7 +72,7 @@ export class RecordingEngine {
 
   getSnapshot = (): RecordingSnapshot => this.snapshot;
 
-  start(stream: MediaStream, releaseInput?: () => void): void {
+  start(stream: MediaStream, releaseInput?: () => void, captureSource = stream): void {
     if (this.isActive() || this.state === 'finalizing') {
       throw new RecordingError(
         'invalid-state',
@@ -60,7 +80,8 @@ export class RecordingEngine {
       );
     }
 
-    if (!stream.getVideoTracks().some((track) => track.readyState === 'live')) {
+    if (![stream, captureSource].every((source) =>
+      source.getVideoTracks().some((track) => track.readyState === 'live'))) {
       throw new RecordingError('no-live-track');
     }
 
@@ -77,7 +98,7 @@ export class RecordingEngine {
     let recorder: MediaRecorder;
 
     try {
-      recorder = new Recorder(stream, mimeType ? { mimeType } : undefined);
+      recorder = new Recorder(stream, recorderOptions(stream, mimeType));
     } catch (error) {
       throw new RecordingError(
         'unsupported',
@@ -102,7 +123,6 @@ export class RecordingEngine {
     }
 
     this.recorder = recorder;
-    this.stream = stream;
     this.releaseInput = releaseInput;
     this.chosenMimeType = mimeType;
     this.state = 'recording';
@@ -121,7 +141,7 @@ export class RecordingEngine {
     // the rejection handled while still allowing callers to await it.
     this.stopPromise.catch(() => {});
 
-    this.observeTracks(stream);
+    this.observeTracks(stream, captureSource);
     this.commit();
   }
 
@@ -321,8 +341,8 @@ export class RecordingEngine {
     deferred?.reject(error);
   }
 
-  private observeTracks(stream: MediaStream): void {
-    for (const track of stream.getVideoTracks()) {
+  private observeTracks(stream: MediaStream, captureSource: MediaStream): void {
+    for (const track of new Set([...stream.getVideoTracks(), ...captureSource.getVideoTracks()])) {
       track.addEventListener('ended', this.handleTrackEnded);
       this.observedTracks.push(track);
     }
@@ -332,7 +352,7 @@ export class RecordingEngine {
     const track = event.target as MediaStreamTrack | null;
 
     // Ignore stale events from an earlier recording session.
-    if (!track || !this.stream?.getVideoTracks().includes(track)) {
+    if (!track || !this.observedTracks.includes(track)) {
       return;
     }
 
@@ -361,7 +381,6 @@ export class RecordingEngine {
     }
 
     this.recorder = null;
-    this.stream = null;
     const releaseInput = this.releaseInput;
     this.releaseInput = undefined;
     releaseInput?.();

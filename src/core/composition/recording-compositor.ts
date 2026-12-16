@@ -1,0 +1,87 @@
+import { RecordingError } from '../recording/recording.errors.ts';
+import type { WebcamLayout } from './scene-renderer.ts';
+import type { BackgroundSettings } from './scene-background.ts';
+import { createVideoSource, drawSceneFrame, getSceneSize } from './scene-renderer.ts';
+
+export async function startRecordingCompositor(
+  screenStream: MediaStream,
+  cameraStream?: MediaStream | null,
+  layout?: WebcamLayout,
+  background?: BackgroundSettings,
+): Promise<{ stream: MediaStream; release: () => void }> {
+  const screenTrack = screenStream.getVideoTracks().find((track) => track.readyState === 'live');
+  const cameraTrack = cameraStream?.getVideoTracks().find((track) => track.readyState === 'live');
+  if (!screenTrack || (cameraStream && !cameraTrack)) {
+    throw new RecordingError('no-live-track', 'A selected video source is no longer active.');
+  }
+
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context || typeof canvas.captureStream !== 'function') {
+    throw new RecordingError('unsupported', 'This browser cannot record the composed scene.');
+  }
+
+  const screen = createVideoSource(new MediaStream([screenTrack]));
+  const camera = cameraTrack ? createVideoSource(new MediaStream([cameraTrack])) : undefined;
+  let output: MediaStream | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const release = () => {
+    clearTimeout(timer);
+    output?.getTracks().forEach((track) => track.stop());
+    output = undefined;
+    for (const video of [screen, camera]) {
+      if (!video) continue;
+      video.pause();
+      video.srcObject = null;
+    }
+  };
+
+  // End playback setup promptly if the browser revokes either source.
+  const detachSource = (event: Event) => {
+    const video = event.target === screenTrack ? screen : camera;
+    if (video) video.srcObject = null;
+  };
+
+  screenTrack.addEventListener('ended', detachSource);
+  cameraTrack?.addEventListener('ended', detachSource);
+  try {
+    await Promise.all([screen.play(), camera?.play()]);
+
+    const { frameRate } = screenTrack.getSettings();
+    const fps = frameRate && frameRate > 0 ? frameRate : 30;
+    const { width, height } = getSceneSize(screen);
+    canvas.width = width;
+    canvas.height = height;
+
+    const draw = () => {
+      drawSceneFrame(context, screen, cameraTrack?.readyState === 'live' ? camera : undefined, layout, background);
+    };
+
+    output = canvas.captureStream(fps);
+    draw();
+
+    // A plain setInterval queues draws when one runs long, and the backlog then
+    // lands as a burst of duplicate frames. Keep an absolute deadline instead:
+    // a slow draw skips the slots it missed rather than paying them back, so the
+    // cadence stays smooth. The loop is independent of the preview's frames.
+    const interval = 1000 / fps;
+    let nextAt = performance.now() + interval;
+    const tick = () => {
+      draw();
+      const now = performance.now();
+      nextAt += interval;
+      if (nextAt < now) nextAt = now + interval;
+      timer = setTimeout(tick, nextAt - now);
+    };
+    timer = setTimeout(tick, interval);
+
+    return { stream: output, release };
+  } catch (error) {
+    release();
+    throw new RecordingError('recorder-error', 'Could not start recording the composed scene.', { cause: error });
+  } finally {
+    screenTrack.removeEventListener('ended', detachSource);
+    cameraTrack?.removeEventListener('ended', detachSource);
+  }
+}

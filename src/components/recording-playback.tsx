@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { recordingExtension } from '../core/recording/recording.mime';
+import { ButtonLink } from './motion/button/base';
 
 interface RecordingPlaybackProps {
   blob: Blob;
@@ -35,11 +36,11 @@ export function RecordingPlayback({ blob, mimeType }: RecordingPlaybackProps) {
   const fileName = `screen-recording.${recordingExtension(mimeType)}`;
 
   return (
-    <section className="recording-result" aria-label="Recording result">
-      <video ref={videoRef} className="recording-playback" controls playsInline />
-      <a ref={linkRef} className="recording-download" download={fileName}>
+    <div className="recording-result">
+      <video ref={videoRef} className="recording-playback" aria-label="Recorded video" controls playsInline />
+      <ButtonLink ref={linkRef} variant="ghost" className="recording-download" download={fileName}>
         Download recording
-      </a>
-    </section>
+      </ButtonLink>
+    </div>
   );
 }

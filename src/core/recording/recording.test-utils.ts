@@ -45,6 +45,7 @@ export class FakeMediaRecorder extends EventTarget {
   readonly stream: MediaStream;
   state: MediaRecorder['state'] = 'inactive';
   mimeType: string;
+  videoBitsPerSecond: number | undefined;
   startCalls = 0;
   stopCalls = 0;
 
@@ -52,6 +53,7 @@ export class FakeMediaRecorder extends EventTarget {
     super();
     this.stream = stream;
     this.mimeType = options?.mimeType ?? 'video/webm';
+    this.videoBitsPerSecond = options?.videoBitsPerSecond;
     FakeMediaRecorder.instances.push(this);
   }
 

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { Button } from './motion/button/base';
 
-interface CameraPreviewProps {
+interface FloatingCameraButtonProps {
   cameraStream: MediaStream;
 }
 
-export function CameraPreview({ cameraStream }: CameraPreviewProps) {
+export function FloatingCameraButton({ cameraStream }: FloatingCameraButtonProps) {
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const [floating, setFloating] = useState(false);
   const [pending, setPending] = useState(false);
@@ -65,30 +66,20 @@ export function CameraPreview({ cameraStream }: CameraPreviewProps) {
     }
   };
 
+  if (!canFloat) return null;
+
+  const label = floating ? 'Close floating camera preview' : 'Open floating camera preview';
   return (
-    <div className="camera-preview-panel">
-      <video
-        ref={cameraVideoRef}
-        autoPlay
-        muted
-        playsInline
-        className="cameraPreview"
-        aria-label="Camera preview"
-      />
-      <div className="camera-preview-controls">
-        {canFloat ? (
-          <button
-            type="button"
-            onClick={toggleFloatingPreview}
-            disabled={pending}
-          >
-            {floating ? 'Close Floating Camera' : 'Float Camera Preview'}
-          </button>
-        ) : (
-          <p>Floating camera preview is unavailable in this browser.</p>
-        )}
-        {error && <p role="alert">{error}</p>}
-      </div>
+    <div className="floating-camera-action">
+      <video ref={cameraVideoRef} autoPlay muted playsInline className="visually-hidden" aria-hidden="true" />
+      <Button variant="ghost" size="icon" className="studio-button icon-button" onClick={toggleFloatingPreview}
+        aria-label={label} title={label} disabled={pending}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"
+          strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="9" height="8" rx="1.5" />
+        </svg>
+      </Button>
+      {error && <p className="capture-error" role="alert">{error}</p>}
     </div>
   );
 }

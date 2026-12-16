@@ -1,4 +1,6 @@
-import { getCaptureErrorMessage } from '../capture/capture.errors.ts';
+import { startRecordingCompositor } from '../composition/recording-compositor.ts';
+import { DEFAULT_BACKGROUND_SETTINGS } from '../composition/scene-background.ts';
+import type { WebcamLayout } from '../composition/scene-renderer.ts';
 import { RecordingError } from './recording.errors.ts';
 
 export interface RecordingInput {
@@ -12,13 +14,41 @@ function liveAudioTracks(stream: MediaStream): MediaStreamTrack[] {
 
 export async function prepareRecordingInput(
   screen: MediaStream,
-  includeMicrophone: boolean,
+  microphone: MediaStream | null,
+  camera?: MediaStream | null,
+  layout?: WebcamLayout,
+  background = DEFAULT_BACKGROUND_SETTINGS,
 ): Promise<RecordingInput> {
-  if (!includeMicrophone) {
+  const input = await prepareAudioInput(screen, microphone);
+  if (!camera && background.background.kind === 'none') return input;
+
+  let compositor: Awaited<ReturnType<typeof startRecordingCompositor>> | undefined;
+  const release = () => {
+    compositor?.release();
+    compositor = undefined;
+    input.release();
+  };
+
+  try {
+    compositor = await startRecordingCompositor(screen, camera, layout, background);
+    return {
+      stream: new MediaStream([...compositor.stream.getVideoTracks(), ...input.stream.getAudioTracks()]),
+      release,
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function prepareAudioInput(
+  screen: MediaStream,
+  microphone: MediaStream | null,
+): Promise<RecordingInput> {
+  if (!microphone) {
     return { stream: screen, release: () => {} };
   }
 
-  let microphone: MediaStream | undefined;
   let context: AudioContext | undefined;
   let mixedOutput: MediaStream | undefined;
   let released = false;
@@ -26,7 +56,6 @@ export async function prepareRecordingInput(
   const release = () => {
     if (released) return;
     released = true;
-    microphone?.getTracks().forEach((track) => track.stop());
     mixedOutput?.getTracks().forEach((track) => track.stop());
     if (context && context.state !== 'closed') {
       void context.close().catch(() => {});
@@ -34,11 +63,6 @@ export async function prepareRecordingInput(
   };
 
   try {
-    const mediaDevices = globalThis.navigator?.mediaDevices;
-    if (typeof mediaDevices?.getUserMedia !== 'function') {
-      throw new RecordingError('unsupported', 'Microphone capture is unavailable in this browser.');
-    }
-
     const screenAudio = liveAudioTracks(screen);
     if (screenAudio.length > 0) {
       if (typeof globalThis.AudioContext !== 'function') {
@@ -48,14 +72,6 @@ export async function prepareRecordingInput(
         );
       }
       context = new AudioContext();
-    }
-
-    try {
-      microphone = await mediaDevices.getUserMedia({ audio: true, video: false });
-    } catch (error) {
-      throw new RecordingError('recorder-error', `Microphone: ${getCaptureErrorMessage(error)}`, {
-        cause: error,
-      });
     }
 
     const microphoneAudio = liveAudioTracks(microphone);

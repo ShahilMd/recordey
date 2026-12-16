@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { FakeStream, FakeTrack, asStream } from '../capture/capture.test-utils.ts';
+import { videoBitrateFor } from './recording.bitrate.ts';
 import { RecordingEngine } from './recording.engine.ts';
 import { RecordingError } from './recording.errors.ts';
 import {
@@ -47,6 +48,28 @@ test('start moves to recording and chooses a supported mime type', () => {
     mimeType: null,
     error: null,
   });
+});
+
+test('the recorder is given a bitrate for the size it will actually write', () => {
+  installFakeMediaRecorder();
+  const track = new FakeTrack();
+  track.settings = { width: 1920, height: 1080, frameRate: 30 };
+
+  new RecordingEngine().start(asStream(new FakeStream([track])));
+
+  const recorder = FakeMediaRecorder.instances[0];
+  assert.ok(recorder);
+  assert.equal(recorder.videoBitsPerSecond, videoBitrateFor(1920, 1080, 30));
+  assert.ok(
+    (recorder.videoBitsPerSecond ?? 0) > 2_500_000,
+    'the recorder must not keep the browser default',
+  );
+});
+
+test('an unknown output size leaves the bitrate to the browser', () => {
+  const { recorder } = setup();
+
+  assert.equal(recorder.videoBitsPerSecond, undefined);
 });
 
 test('stop collects every chunk into one blob and resolves with it', async () => {
@@ -132,6 +155,28 @@ test('browser stop sharing finalizes through the same flow', async () => {
   assert.equal(await blob.text(), 'tail');
   assert.equal(engine.getSnapshot().state, 'completed');
   assert.equal(recorder.stopCalls, 1, 'the ended track does not stop it twice');
+});
+
+test('browser stop sharing finalizes a paused composition while the canvas track is still live', async () => {
+  installFakeMediaRecorder();
+  const engine = new RecordingEngine();
+  const screen = new FakeTrack();
+  const canvas = new FakeTrack();
+  const recordingInput = asStream(new FakeStream([canvas]));
+  engine.start(recordingInput, () => canvas.stop(), asStream(new FakeStream([screen])));
+  const recorder = FakeMediaRecorder.instances[0];
+  assert.equal(recorder.stream, recordingInput);
+  engine.pause();
+
+  screen.endExternally();
+
+  assert.equal(engine.getSnapshot().state, 'finalizing');
+  assert.equal(canvas.readyState, 'live');
+  const pending = engine.stop();
+  recorder.finish(new Blob(['last composited chunk']));
+  assert.equal(await (await pending).text(), 'last composited chunk');
+  assert.equal(canvas.stopCalls, 1);
+  assert.equal(screen.stopCalls, 0);
 });
 
 test('pause and resume preserve the same recorder and captured tracks', async () => {
