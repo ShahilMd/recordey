@@ -66,6 +66,17 @@ test('the recorder is given a bitrate for the size it will actually write', () =
   );
 });
 
+test('composited recordings prefer VP8 while keeping the original screen stream as the stop source', () => {
+  installFakeMediaRecorder();
+  const engine = new RecordingEngine();
+  const output = asStream(new FakeStream([new FakeTrack()]));
+  const screen = asStream(new FakeStream([new FakeTrack()]));
+
+  engine.start(output, undefined, screen);
+  assert.equal(FakeMediaRecorder.instances[0].mimeType, 'video/webm;codecs=vp8,opus');
+  engine.dispose();
+});
+
 test('an unknown output size leaves the bitrate to the browser', () => {
   const { recorder } = setup();
 
@@ -117,9 +128,60 @@ test('a zero-byte chunk is ignored', async () => {
   recorder.emitData(new Blob([]));
 
   const pending = engine.stop();
-  recorder.emitStop();
+  recorder.finish(new Blob(['video']));
 
-  assert.equal((await pending).size, 0);
+  assert.equal(await (await pending).text(), 'video');
+});
+
+test('a missing stop event recovers collected video and releases the input', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  installFakeMediaRecorder();
+  const engine = new RecordingEngine();
+  let releases = 0;
+  engine.start(asStream(new FakeStream([new FakeTrack()])), () => { releases += 1; });
+  const recorder = FakeMediaRecorder.instances[0];
+  recorder.emitData(new Blob(['saved chunk']));
+
+  const pending = engine.stop();
+  t.mock.timers.tick(10_000);
+
+  assert.equal(await (await pending).text(), 'saved chunk');
+  assert.equal(engine.getSnapshot().state, 'completed');
+  assert.match(engine.getSnapshot().error?.message ?? '', /may end early/);
+  recorder.finish(new Blob(['late chunk']));
+  assert.equal(releases, 1);
+  assert.equal(await (await engine.stop()).text(), 'saved chunk');
+});
+
+test('a missing stop event without video exits saving with an error', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { engine } = setup();
+  const pending = engine.stop();
+  t.mock.timers.tick(10_000);
+
+  await assert.rejects(pending, /did not return a video/);
+  assert.equal(engine.getSnapshot().state, 'idle');
+  assert.equal(engine.getSnapshot().blob, null);
+});
+
+test('an empty recording reports an error instead of publishing a file', async () => {
+  const { engine, recorder } = setup();
+  const pending = engine.stop();
+  recorder.emitStop();
+  await assert.rejects(pending, /empty recording/);
+  assert.equal(engine.getSnapshot().state, 'idle');
+  assert.equal(engine.getSnapshot().blob, null);
+});
+
+test('a cleanup failure cannot hide the finished recording', async (t) => {
+  installFakeMediaRecorder();
+  t.mock.method(console, 'warn', () => {});
+  const engine = new RecordingEngine();
+  engine.start(asStream(new FakeStream([new FakeTrack()])), () => { throw new Error('cleanup failed'); });
+  const pending = engine.stop();
+  FakeMediaRecorder.instances[0].finish(new Blob(['video']));
+  assert.equal(await (await pending).text(), 'video');
+  assert.equal(engine.getSnapshot().state, 'completed');
 });
 
 test('repeated stop calls share the finalization promise', async () => {

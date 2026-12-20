@@ -15,12 +15,15 @@ export interface RecorderSupport {
   isTypeSupported?: (mimeType: string) => boolean;
 }
 
-export function pickRecorderMimeType(recorder: RecorderSupport): string | null {
+export function pickRecorderMimeType(
+  recorder: RecorderSupport,
+  candidates = MIME_CANDIDATES,
+): string | null {
   if (typeof recorder.isTypeSupported !== 'function') {
     return null;
   }
 
-  for (const candidate of MIME_CANDIDATES) {
+  for (const candidate of candidates) {
     try {
       if (recorder.isTypeSupported(candidate)) {
         return candidate;

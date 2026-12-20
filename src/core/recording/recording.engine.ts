@@ -1,6 +1,6 @@
 import { RecordingError } from './recording.errors.ts';
 import { videoBitrateFor } from './recording.bitrate.ts';
-import { pickRecorderMimeType } from './recording.mime.ts';
+import { MIME_CANDIDATES, pickRecorderMimeType } from './recording.mime.ts';
 import type {
   RecordingListener,
   RecordingSnapshot,
@@ -13,6 +13,11 @@ const IDLE_SNAPSHOT: RecordingSnapshot = {
   mimeType: null,
   error: null,
 };
+
+const CHUNK_INTERVAL_MS = 1_000;
+const STOP_TIMEOUT_MS = 8_000;
+const VP8 = 'video/webm;codecs=vp8,opus';
+const COMPOSITED_MIME_CANDIDATES = [VP8, ...MIME_CANDIDATES.filter((type) => type !== VP8)];
 
 /**
  * What to ask the recorder for. The output size comes from the stream's own
@@ -58,6 +63,7 @@ export class RecordingEngine {
   private chunks: Blob[] = [];
   private stopPromise: Promise<Blob> | null = null;
   private stopDeferred: StopDeferred | null = null;
+  private stopTimer: ReturnType<typeof setTimeout> | undefined;
   private observedTracks: MediaStreamTrack[] = [];
   private listeners = new Set<RecordingListener>();
   private snapshot: RecordingSnapshot = IDLE_SNAPSHOT;
@@ -94,7 +100,8 @@ export class RecordingEngine {
       );
     }
 
-    const mimeType = pickRecorderMimeType(Recorder);
+    const composed = stream.getVideoTracks()[0] !== captureSource.getVideoTracks()[0];
+    const mimeType = pickRecorderMimeType(Recorder, composed ? COMPOSITED_MIME_CANDIDATES : MIME_CANDIDATES);
     let recorder: MediaRecorder;
 
     try {
@@ -112,7 +119,7 @@ export class RecordingEngine {
     recorder.addEventListener('error', this.handleError);
 
     try {
-      recorder.start();
+      recorder.start(CHUNK_INTERVAL_MS);
     } catch (error) {
       this.removeRecorderListeners(recorder);
       throw new RecordingError(
@@ -263,6 +270,18 @@ export class RecordingEngine {
       return;
     }
 
+    this.stopTimer = setTimeout(() => {
+      if (this.state !== 'finalizing') return;
+      if (this.chunks.length > 0) {
+        this.complete(new RecordingError(
+          'recorder-error',
+          'The browser did not finish saving. The available video was recovered and may end early.',
+        ));
+      } else {
+        this.fail(new RecordingError('recorder-error', 'The browser did not return a video. Start a new recording.'));
+      }
+    }, STOP_TIMEOUT_MS);
+
     // If the recorder already auto-stopped (for example when the last track
     // ended), the final events are queued; just wait for them.
     if (recorder.state === 'inactive') {
@@ -293,10 +312,17 @@ export class RecordingEngine {
     if (!this.isActive() && this.state !== 'finalizing') {
       return;
     }
+    this.complete();
+  };
 
+  private complete(warning?: RecordingError): void {
     const recorder = this.recorder;
     const type = recorder?.mimeType || this.chosenMimeType || '';
     const blob = new Blob(this.chunks, type ? { type } : undefined);
+    if (blob.size === 0) {
+      this.fail(new RecordingError('recorder-error', 'The browser returned an empty recording. Record for a few seconds and try again.'));
+      return;
+    }
     const deferred = this.stopDeferred;
 
     this.clearSession();
@@ -304,7 +330,7 @@ export class RecordingEngine {
     this.chunks = [];
     this.blob = blob;
     this.mimeType = blob.type || null;
-    this.error = null;
+    this.error = warning ?? null;
     this.chosenMimeType = null;
     this.state = 'completed';
     this.stopPromise = null;
@@ -312,7 +338,7 @@ export class RecordingEngine {
     this.commit();
 
     deferred?.resolve(blob);
-  };
+  }
 
   private handleError = (event: Event): void => {
     if (this.state === 'idle' || this.state === 'completed') {
@@ -374,6 +400,8 @@ export class RecordingEngine {
   }
 
   private clearSession(): void {
+    clearTimeout(this.stopTimer);
+    this.stopTimer = undefined;
     this.detachTracks();
 
     if (this.recorder) {
@@ -383,7 +411,12 @@ export class RecordingEngine {
     this.recorder = null;
     const releaseInput = this.releaseInput;
     this.releaseInput = undefined;
-    releaseInput?.();
+    try {
+      releaseInput?.();
+    } catch (error) {
+      // Cleanup runs after the final chunk and must not discard the file.
+      console.warn('Could not release recording inputs.', error);
+    }
   }
 
   private commit(): void {
