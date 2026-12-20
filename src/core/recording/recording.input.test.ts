@@ -51,6 +51,14 @@ for (const screenSize of [null, 80, 95, 100]) {
     const camera = new Track('video');
     const shared = new Track('audio');
     const composed = new Track('video');
+    const manualCapture = screenSize === 80;
+    let requestedFrames = 0;
+    const canvasTrack = Object.assign(composed, {
+      requestFrame: () => {
+        assert.ok(drawn.length > 0, 'a frame is requested after drawing the scene');
+        requestedFrames += 1;
+      },
+    });
     screen.settings = { frameRate: 25 };
     const sources: Array<{ srcObject: MediaStream | null }> = [];
     const drawn: Array<{ source: unknown; bounds: number[] }> = [];
@@ -78,8 +86,8 @@ for (const screenSize of [null, 80, 95, 100]) {
       height: 0,
       getContext: () => mainContext,
       captureStream: (fps: number) => {
-        assert.equal(fps, 25);
-        return new Stream([composed]);
+        assert.equal(fps, manualCapture ? 0 : 25);
+        return new Stream([canvasTrack]);
       },
     };
     mainContext.canvas = canvas;
@@ -125,9 +133,16 @@ for (const screenSize of [null, 80, 95, 100]) {
       value: { HAVE_CURRENT_DATA: 2 },
       configurable: true,
     });
+    if (manualCapture) {
+      class FakeCanvasTrack { requestFrame() {} }
+      Object.defineProperty(globalThis, 'CanvasCaptureMediaStreamTrack', {
+        value: FakeCanvasTrack, configurable: true,
+      });
+    }
     t.after(() => {
       Reflect.deleteProperty(globalThis, 'document');
       Reflect.deleteProperty(globalThis, 'HTMLMediaElement');
+      if (manualCapture) Reflect.deleteProperty(globalThis, 'CanvasCaptureMediaStreamTrack');
     });
 
     const input = await prepareRecordingInput(
@@ -139,6 +154,7 @@ for (const screenSize of [null, 80, 95, 100]) {
     );
     try {
       assert.deepEqual(input.stream.getTracks(), [composed, shared]);
+      assert.equal(requestedFrames, manualCapture ? 1 : 0);
       assert.equal(drawn[0].source, layers[0]);
       assert.deepEqual(drawn.slice(1).map(({ source }) => source), sources);
       assert.equal(canvas.width, 1920);

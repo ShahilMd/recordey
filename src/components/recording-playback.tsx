@@ -1,6 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { recordingExtension } from '../core/recording/recording.mime';
-import { DownloadButton } from './motion/download-button';
+const DownloadButton = lazy(async () => {
+  const { DownloadButton } = await import('./motion/download-button');
+  return { default: DownloadButton };
+});
+
+class DownloadButtonBoundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
 
 interface RecordingPlaybackProps {
   blob: Blob;
@@ -36,18 +51,21 @@ export function RecordingPlayback({ blob, mimeType }: RecordingPlaybackProps) {
 
   const fileName = `screen-recording.${recordingExtension(mimeType)}`;
 
+  const download = () => linkRef.current?.click();
+  const fallback = <button type="button" className="studio-button" onClick={download}>Download recording</button>;
+
   return (
     <div className="recording-result">
       <video ref={videoRef} className="recording-playback" aria-label="Recorded video" controls playsInline />
       <a ref={linkRef} hidden download={fileName} />
-      <DownloadButton
-        labels={{ download: 'Download recording', downloaded: 'Download started' }}
-        onDownload={() => {
-          const link = linkRef.current;
-          if (!link?.hasAttribute('href')) throw new Error('Recording download is not ready.');
-          link.click();
-        }}
-      />
+      <DownloadButtonBoundary fallback={fallback}>
+        <Suspense fallback={fallback}>
+          <DownloadButton
+            labels={{ download: 'Download recording', downloaded: 'Download started' }}
+            onDownload={download}
+          />
+        </Suspense>
+      </DownloadButtonBoundary>
     </div>
   );
 }

@@ -1,6 +1,7 @@
+import { RecordingPlayback } from './components/recording-playback';
 import { AnimatedToastStack, useAnimatedToastStack } from './components/motion/animated-toast-stack';
 import { ThemeToggle } from './components/motion/theme-toggle';
-import { lazy, Suspense, useCallback, useEffect, useRef, useSyncExternalStore, useState, type Ref } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore, useState, type Ref } from 'react';
 import './App.css';
 import { CaptureSettings } from './components/capture-settings';
 import { BackgroundSettings } from './components/background-settings';
@@ -34,11 +35,6 @@ import { ScreenCaptureManager } from './core/capture/screen/screen-capture.manag
 import { RecordingEngine } from './core/recording/recording.engine';
 import { getRecordingErrorMessage } from './core/recording/recording.errors';
 import { prepareRecordingInput } from './core/recording/recording.input';
-
-const RecordingPlayback = lazy(async () => {
-  const { RecordingPlayback } = await import('./components/recording-playback');
-  return { default: RecordingPlayback };
-});
 
 const formatConfig = (config: ScreenCaptureConfig | null): string =>
   config
@@ -393,7 +389,7 @@ function App() {
               <div className="live-stage">
                 <div className="preview">
                   <CompositePreview key={screen.stream?.id ?? 'idle'} screenStream={screen.stream}
-                      cameraStream={camera.stream} layoutStore={webcamLayout} background={background} throttled={isRecordingActive}
+                      cameraStream={camera.stream} layoutStore={webcamLayout} background={background} throttled={isRecordingBusy}
                       layoutEditable={!preparingRecording && !isRecordingBusy} />
                   {!screen.stream && (
                     <div className="preview-placeholder">
@@ -468,9 +464,8 @@ function App() {
             {recording.blob && (
               <div className="finished-stage">
                 {showFinishedRecording ? <h2>Recording ready</h2> : <h2>Recording playback</h2>}
-                <Suspense fallback={<p role="status">Loading playback…</p>}>
-                  <RecordingPlayback blob={recording.blob} mimeType={recording.mimeType} />
-                </Suspense>
+                <RecordingPlayback blob={recording.blob} mimeType={recording.mimeType} />
+                {recording.error && <p className="stage-feedback">{recording.error.message}</p>}
                 {showFinishedRecording && (
                   <Button variant="ghost" className="studio-button" onClick={handleStartCapture}
                     disabled={!support.screen || isRecordingBusy}>

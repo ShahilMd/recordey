@@ -18,7 +18,7 @@ export async function startRecordingCompositor(
   }
 
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const context = canvas.getContext('2d', { alpha: false });
   if (!context || typeof canvas.captureStream !== 'function') {
     throw new RecordingError('unsupported', 'This browser cannot record the composed scene.');
   }
@@ -59,12 +59,19 @@ export async function startRecordingCompositor(
     canvas.width = width;
     canvas.height = height;
 
+    const manualCapture = typeof globalThis.CanvasCaptureMediaStreamTrack?.prototype.requestFrame === 'function';
+    output = canvas.captureStream(manualCapture ? 0 : fps);
+    const outputTrack = output.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+    if (!outputTrack) {
+      throw new RecordingError('no-live-track', 'The recording canvas did not provide a video track.');
+    }
+
     const draw = () => {
       drawSceneFrame(context, screen, cameraTrack?.readyState === 'live' ? camera : undefined, layout, background);
+      if (manualCapture) outputTrack.requestFrame();
       timing.sample(performance.now(), options?.isRecording() ?? true);
     };
 
-    output = canvas.captureStream(fps);
     draw();
 
     // A plain setInterval queues draws when one runs long, and the backlog then
